@@ -1,0 +1,95 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:SPainter.App.ViewModels"
+        xmlns:ctl="using:SPainter.App.Controls"
+        xmlns:dock="using:Dock.Avalonia.Controls"
+        x:Class="SPainter.App.Views.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Title="{Binding WindowTitle}"
+        Icon="/Assets/SPainter.png"
+        Width="1600" Height="950" MinWidth="900" MinHeight="600"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource SurfaceWindowBrush}"
+        DragDrop.AllowDrop="True">
+  <DockPanel>
+    <!-- Menu bar under the native caption, same as AditoHub. Actions sit on the right. -->
+    <Border x:Name="MenuBar" DockPanel.Dock="Top" Classes="menuBar">
+      <Grid ColumnDefinitions="*,Auto">
+        <Menu>
+          <MenuItem Header="File">
+            <MenuItem Header="New Project" InputGesture="Ctrl+N" Click="OnNew" />
+            <MenuItem Header="Open..." InputGesture="Ctrl+O" Click="OnOpen" />
+            <MenuItem x:Name="RecentMenu" Header="Open Recent" SubmenuOpened="OnRecentOpened">
+              <MenuItem Header="(no recent projects)" IsEnabled="False" />
+            </MenuItem>
+            <MenuItem Header="Save" InputGesture="Ctrl+S" Click="OnSave" />
+            <MenuItem Header="Save As..." InputGesture="Ctrl+Shift+S" Click="OnSaveAs" />
+            <Separator />
+            <MenuItem Header="Import Mesh..." InputGesture="Ctrl+I" Click="OnImportMesh" />
+            <MenuItem Header="Bake Mesh Maps" InputGesture="Ctrl+Shift+B" Click="OnBake" />
+            <MenuItem Header="Bake Options..." Click="OnBakeOptions" />
+            <MenuItem Header="Export Textures..." InputGesture="Ctrl+E" Click="OnExport" />
+            <MenuItem Header="Quick Export" InputGesture="Ctrl+Shift+E" Click="OnQuickExport" />
+            <Separator />
+            <MenuItem Header="Open Built-in HDRIs" Click="OnOpenBuiltInHdriFolder" />
+            <MenuItem Header="Open My HDRIs" Click="OnOpenHdriFolder" />
+            <MenuItem Header="Open Export Templates Folder" Click="OnOpenTemplatesFolder" />
+            <MenuItem Header="Open Library Folder" Click="OnOpenLibrary" />
+            <MenuItem Header="Assign Material in Unity" Click="OnUnityAssign" />
+            <Separator />
+            <MenuItem Header="Exit" Click="OnExit" />
+          </MenuItem>
+          <MenuItem Header="Edit">
+            <MenuItem Header="Undo" InputGesture="Ctrl+Z" Command="{Binding UndoCommand}" />
+            <MenuItem Header="Redo" InputGesture="Ctrl+Y" Command="{Binding RedoCommand}" />
+          </MenuItem>
+          <MenuItem Header="View">
+            <MenuItem Header="Performance Overlay" Command="{Binding TogglePerfCommand}" />
+            <MenuItem Header="Reset Layout" Command="{Binding ResetLayoutCommand}" />
+          </MenuItem>
+          <MenuItem Header="Help">
+            <MenuItem Header="Keyboard Shortcuts..." Click="OnShortcuts" />
+            <MenuItem Header="Check for Updates..." Click="OnCheckUpdates" />
+            <MenuItem Header="Open .spt Files with SPainter" Click="OnAssociate" />
+            <Separator />
+            <MenuItem Header="Copy Claude MCP Config" Click="OnCopyMcpConfig" />
+            <MenuItem Header="Open Log Folder" Click="OnOpenLogs" />
+          </MenuItem>
+        </Menu>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" Margin="8,0" VerticalAlignment="Center">
+          <TextBlock Classes="muted" Text="{Binding Status}" VerticalAlignment="Center" MaxWidth="520" Margin="0,0,10,0" />
+          <ctl:AccentButton Size="Small" Icon="undo-2" Command="{Binding UndoCommand}" ToolTip.Tip="{Binding UndoTip}" />
+          <ctl:AccentButton Size="Small" Icon="redo-2" Command="{Binding RedoCommand}" ToolTip.Tip="{Binding RedoTip}" />
+          <ctl:InfoTip x:Name="BakeHint" Kind="Warning" IsVisible="False" Title="Rebake needed"
+                       Text="The bake settings changed or the last bake was cancelled. Bake again to update AO, curvature and the other mesh maps." />
+          <ctl:AccentSplitButton x:Name="BakeButton" Size="Small" Icon="refresh-cw" Content="Bake" Click="OnBake" ArrowTip="Bake options" ToolTip.Tip="Bake the mesh maps now (Ctrl+Shift+B)">
+            <ctl:AccentSplitButton.Flyout>
+              <MenuFlyout Placement="BottomEdgeAlignedRight">
+                <MenuItem Header="Bake Options..." Click="OnBakeOptions" />
+              </MenuFlyout>
+            </ctl:AccentSplitButton.Flyout>
+          </ctl:AccentSplitButton>
+          <ctl:AccentButton Size="Small" Icon="activity" IsToggle="True" IsChecked="{Binding PerfVisible}" ToolTip.Tip="Performance overlay" />
+          <ctl:AccentButton Size="Small" Icon="link" Content="MCP" IsToggle="True" IsChecked="{Binding McpEnabled}" ToolTip.Tip="{Binding McpTip}" />
+          <ctl:AccentButton Size="Small" Icon="upload" Content="Quick Export" IsFilled="True" Accent="{DynamicResource AccentColor}" Click="OnQuickExport" ToolTip.Tip="Export all texture sets with the last settings (Ctrl+Shift+E)" />
+        </StackPanel>
+      </Grid>
+    </Border>
+    <Grid>
+      <dock:DockControl x:Name="DockHost" Layout="{Binding Layout}" Margin="4" />
+      <!-- Shown while a bake runs: the work area is locked and dimmed, the card shows the progress. -->
+      <Border x:Name="BakeLock" Classes="lockOverlay" IsVisible="False">
+        <Border Classes="lockCard" HorizontalAlignment="Center" VerticalAlignment="Center">
+          <StackPanel Spacing="12">
+            <ctl:SectionHeader x:Name="BakeTitle" Kind="Title" Text="Baking mesh maps" />
+            <ProgressBar x:Name="BakeBar" Minimum="0" Maximum="1" />
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock x:Name="BakeText" Classes="muted" VerticalAlignment="Center" />
+              <ctl:AccentButton Grid.Column="1" Size="Small" Content="Cancel" Click="OnCancelBake" />
+            </Grid>
+          </StackPanel>
+        </Border>
+      </Border>
+    </Grid>
+  </DockPanel>
+</Window>

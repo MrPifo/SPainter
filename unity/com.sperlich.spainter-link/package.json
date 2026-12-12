@@ -1,0 +1,9 @@
+{
+  "name": "com.sperlich.spainter-link",
+  "version": "0.1.0",
+  "displayName": "SPainter Link",
+  "description": "Imports textures exported by SPainter with the right settings and builds URP materials from the export manifest (*.spainter.json).",
+  "unity": "6000.0",
+  "author": { "name": "Sperlich" },
+  "keywords": ["spainter", "texturing", "urp"]
+}

@@ -1,0 +1,16 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctl="using:SPainter.App.Controls"
+        x:Class="SPainter.App.Dialogs.ConfirmDialog"
+        Width="440" SizeToContent="Height" CanResize="False" WindowStartupLocation="CenterOwner"
+        RequestedThemeVariant="Dark" Background="{DynamicResource SurfaceDialogBrush}" Icon="/Assets/SPainter.png">
+  <StackPanel Margin="20" Spacing="14">
+    <ctl:SectionHeader x:Name="TitleText" Kind="Title" />
+    <TextBlock x:Name="MessageText" TextWrapping="Wrap" />
+    <StackPanel Orientation="Horizontal" Spacing="6">
+      <ctl:AccentButton x:Name="PrimaryButton" IsFilled="True" Accent="{DynamicResource AccentColor}" Click="OnPrimary" />
+      <ctl:AccentButton x:Name="SecondaryButton" Click="OnSecondary" />
+      <ctl:AccentButton x:Name="CancelButton" Content="Cancel" Click="OnCancel" />
+    </StackPanel>
+  </StackPanel>
+</Window>

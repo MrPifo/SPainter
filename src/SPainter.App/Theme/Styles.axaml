@@ -1,0 +1,389 @@
+﻿<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="using:FluentAvalonia.UI.Controls"
+        xmlns:ctl="using:SPainter.App.Controls">
+  <!-- Global control styles, ported from AditoHub (UI standard). No per-view button or dropdown styles. -->
+        <!-- The accent is teal, which could make selected log text unreadable. A translucent gray keeps the text color visible. -->
+        <Style Selector="SelectableTextBlock">
+            <Setter Property="SelectionBrush" Value="{DynamicResource TextSelectionBrush}" />
+        </Style>
+        <!-- App-wide usability floor for every button (popups included): 32px min height, square-ish 3px corners,
+             so no control is smaller than a comfortable click target. Explicit Height/MinHeight on a control still wins. -->
+        <Style Selector="Button">
+            <Setter Property="CornerRadius" Value="3" />
+            <Setter Property="Background" Value="{DynamicResource SurfaceMenuBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderControlBrush}" />
+        </Style>
+        <!-- Mockup input look: flat #111113 box, 1px #34343A hairline, 3px corners, accent 1px focus ring.
+             Fluent paints the box/border from these DynamicResource keys inside its own template (a
+             local Background/BorderBrush gets overridden per pseudo-state), so they're redefined here
+             on the style itself - Style.Resources win over the theme's keys for matching controls
+             (NumericUpDown hosts a TextBox, so it's covered too). No thick accent underline on focus. -->
+        <!-- No hover/press fade animations anywhere: Fluent animates ContentPresenter.Background, which glitches. -->
+        <Style Selector="Button /template/ ContentPresenter, ToggleButton /template/ ContentPresenter, RepeatButton /template/ ContentPresenter">
+            <Setter Property="Transitions" Value="{x:Null}" />
+        </Style>
+        <!-- Scrollbars stay full-size and visible instead of collapsing to a thin line until hovered. -->
+        <Style Selector="ScrollViewer">
+            <Setter Property="AllowAutoHide" Value="False" />
+        </Style>
+        <Style Selector="ScrollBar">
+            <Setter Property="AllowAutoHide" Value="False" />
+        </Style>
+        <!-- Design-system button states. Default (secondary) = every Button without a more specific class;
+             .primary (accent) and .danger (red) below, plus the toolbar/icon classes in MainWindow and SQL tab,
+             override it. Same grammar everywhere: hover = lighter fill + lighter border, pressed = darker, disabled = dim. -->
+        <Style Selector="Button:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SurfaceHoverStrongBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderMidHoverBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextStrongBrush}" />
+        </Style>
+        <Style Selector="Button:pressed /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SurfacePressedBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderMidBrush}" />
+        </Style>
+        <Style Selector="Button.danger">
+            <Setter Property="Background" Value="{DynamicResource DangerSurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource DangerBorderBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
+        </Style>
+        <Style Selector="Button.danger:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource DangerSurfaceHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource DangerBorderHoverBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource DangerTextHoverBrush}" />
+        </Style>
+        <Style Selector="Button.danger:pressed /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource DangerSurfacePressedBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource DangerBorderPressedBrush}" />
+        </Style>
+        <!-- Every accent primary button: same hover/pressed/disabled (Fluent otherwise paints its own grey-ish hover). -->
+        <Style Selector="Button.primary:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource AccentBrightBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrightBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
+        </Style>
+        <Style Selector="Button.primary:pressed /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource AccentDarkBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentDarkBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
+        </Style>
+        <Style Selector="Button.primary:disabled /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource AccentDarkBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentDarkBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
+        </Style>
+        <!-- One cursor rule: everything clickable shows the hand, disabled things the arrow. -->
+        <!-- Selected text stays readable with light accents: a see-through accent behind white text. -->
+        <Style Selector="TextBox">
+            <Setter Property="SelectionBrush" Value="{DynamicResource AccentA66Brush}" />
+            <Setter Property="SelectionForegroundBrush" Value="White" />
+        </Style>
+        <Style Selector="Button, ToggleButton, RepeatButton, ComboBox, ComboBoxItem, CheckBox, RadioButton, MenuItem, TabItem, ListBoxItem, ui|FAMenuFlyoutItem">
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Button:disabled, ToggleButton:disabled, ComboBox:disabled, CheckBox:disabled, MenuItem:disabled, ComboBoxItem:disabled">
+            <Setter Property="Cursor" Value="Arrow" />
+        </Style>
+        <Style Selector="CheckBox">
+            <Setter Property="Theme" Value="{DynamicResource AppCheckBox}" />
+        </Style>
+        <!-- Filter dropdown rows (Kind / Priority / Level): full-width 30px rows with a hover fill. -->
+        <Style Selector="CheckBox.menuItem">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="Margin" Value="4,1" />
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="CheckBox.menuItem /template/ Border">
+            <Setter Property="CornerRadius" Value="5" />
+        </Style>
+        <Style Selector="CheckBox.menuItem:pointerover">
+            <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+        </Style>
+        <Style Selector="FlyoutPresenter">
+            <Setter Property="Background" Value="{DynamicResource SurfaceMenuBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderHoverBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="3" />
+            <Setter Property="Padding" Value="0,4" />
+        </Style>
+        <Style Selector="ui|FAMenuFlyoutPresenter">
+            <Setter Property="CornerRadius" Value="0" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+        </Style>
+        <!-- Long menus (AppContextMenu.Show compact: true): dense rows, at most 360px high, then it scrolls. -->
+        <Style Selector="ui|FAMenuFlyoutPresenter.compactMenu">
+            <Setter Property="MaxHeight" Value="360" />
+        </Style>
+        <Style Selector="ui|FAMenuFlyoutPresenter.compactMenu ui|FAMenuFlyoutItem">
+            <Setter Property="MinHeight" Value="26" />
+            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style Selector="ui|FAMenuFlyoutItem">
+            <Setter Property="CornerRadius" Value="0" />
+            <Setter Property="Margin" Value="0" />
+        </Style>
+        <Style Selector="TextBox">
+            <Setter Property="CornerRadius" Value="3" />
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="FontSize" Value="12" />
+            <Style.Resources>
+                <SolidColorBrush x:Key="TextControlBackground" Color="{DynamicResource SurfaceInputColor}" />
+                <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="{DynamicResource SurfaceInputColor}" />
+                <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="{DynamicResource SurfaceInputColor}" />
+                <SolidColorBrush x:Key="TextControlBackgroundDisabled" Color="{DynamicResource SurfaceInputDisabledColor}" />
+                <SolidColorBrush x:Key="TextControlBorderBrush" Color="{DynamicResource BorderColor}" />
+                <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="{DynamicResource BorderHoverColor}" />
+                <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="{DynamicResource AccentColor}" />
+                <SolidColorBrush x:Key="TextControlBorderBrushDisabled" Color="{DynamicResource SeparatorColor}" />
+                <Thickness x:Key="TextControlBorderThemeThickness">1</Thickness>
+                <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
+                <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="{DynamicResource TextDisabledColor}" />
+                <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="{DynamicResource TextFaintColor}" />
+                <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="{DynamicResource BorderHoverColor}" />
+                <SolidColorBrush x:Key="TextControlPlaceholderForegroundDisabled" Color="{DynamicResource TextGhostColor}" />
+            </Style.Resources>
+        </Style>
+        <!-- ComboBox: the field and its opened list are ONE surface (same fill, border and radius), like VS Code/Fluent dropdowns;
+             the list is separated from the page by border + shadow (elevation), not by a different grey. Hover lights the fill and border exactly like a neutral
+             AccentButton (same #36363E / #8E8E98), so all dropdowns react the same. Border >= ~2:1, text >= 7:1, rows 32px high (WCAG 1.4.3, 1.4.11, 2.5.8). -->
+        <Style Selector="ComboBox">
+            <Setter Property="CornerRadius" Value="3" />
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Padding" Value="10,0,0,0" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Style.Resources>
+                <SolidColorBrush x:Key="ComboBoxBackground" Color="{DynamicResource SurfaceMenuColor}" />
+                <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver" Color="{DynamicResource SurfaceHoverStrongColor}" />
+                <SolidColorBrush x:Key="ComboBoxBackgroundPressed" Color="{DynamicResource SurfacePressedColor}" />
+                <SolidColorBrush x:Key="ComboBoxBackgroundFocused" Color="{DynamicResource SurfaceMenuColor}" />
+                <SolidColorBrush x:Key="ComboBoxBackgroundUnfocused" Color="{DynamicResource SurfaceMenuColor}" />
+                <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="{DynamicResource BorderHoverColor}" />
+                <SolidColorBrush x:Key="ComboBoxBorderBrushPointerOver" Color="{DynamicResource BorderStrongColor}" />
+                <SolidColorBrush x:Key="ComboBoxBorderBrushPressed" Color="{DynamicResource AccentColor}" />
+                <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="{DynamicResource SurfaceMenuColor}" />
+                <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="{DynamicResource BorderHoverColor}" />
+                <Thickness x:Key="ComboBoxDropDownBorderThickness">1</Thickness>
+                <SolidColorBrush x:Key="ComboBoxDropDownGlyphForeground" Color="{DynamicResource TextIconColor}" />
+            </Style.Resources>
+        </Style>
+        <Style Selector="ComboBox /template/ Border#PopupBorder">
+            <Setter Property="CornerRadius" Value="3" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="{DynamicResource SurfaceMenuBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderHoverBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BoxShadow" Value="0 8 24 0 #80000000" />
+            <Setter Property="ClipToBounds" Value="True" />
+        </Style>
+        <!-- Start state of the open animation (see DropdownMotion): hidden from the first frame, so nothing flashes. -->
+        <Style Selector="ComboBox /template/ Border#PopupBorder">
+            <Setter Property="Opacity" Value="0" />
+            <Setter Property="RenderTransform" Value="translate(0px, -4px)" />
+        </Style>
+        <!-- Start state of the flyout/menu open animation (see DropdownMotion): hidden from the first frame. -->
+        <Style Selector="FlyoutPresenter, ui|FAMenuFlyoutPresenter, ContextMenu">
+            <Setter Property="Opacity" Value="0" />
+            <Setter Property="RenderTransform" Value="translate(0px, -4px)" />
+        </Style>
+        <Style Selector="ComboBoxItem /template/ ContentPresenter#ContentPresenter">
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="ComboBoxItem">
+            <Setter Property="CornerRadius" Value="0" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="FontSize" Value="12" />
+            <Style.Resources>
+                <SolidColorBrush x:Key="ComboBoxItemBackground" Color="Transparent" />
+                <SolidColorBrush x:Key="ComboBoxItemBackgroundPointerOver" Color="{DynamicResource SurfacePressedColor}" />
+                <SolidColorBrush x:Key="ComboBoxItemBackgroundPressed" Color="{DynamicResource SurfaceHoverStrongColor}" />
+                <SolidColorBrush x:Key="ComboBoxItemBackgroundSelected" Color="{DynamicResource AccentTintColor}" />
+                <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedUnfocused" Color="{DynamicResource AccentTintColor}" />
+                <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedPointerOver" Color="{DynamicResource AccentTintColor}" />
+                <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedPressed" Color="{DynamicResource AccentTintColor}" />
+                <SolidColorBrush x:Key="ComboBoxItemBackgroundDisabled" Color="Transparent" />
+                <SolidColorBrush x:Key="ComboBoxItemForeground" Color="{DynamicResource TextColor}" />
+                <SolidColorBrush x:Key="ComboBoxItemForegroundPointerOver" Color="{DynamicResource TextStrongColor}" />
+                <SolidColorBrush x:Key="ComboBoxItemForegroundPressed" Color="{DynamicResource TextStrongColor}" />
+                <SolidColorBrush x:Key="ComboBoxItemForegroundSelected" Color="{DynamicResource TextStrongColor}" />
+                <SolidColorBrush x:Key="ComboBoxItemForegroundSelectedPointerOver" Color="{DynamicResource TextStrongColor}" />
+                <SolidColorBrush x:Key="ComboBoxItemForegroundSelectedPressed" Color="{DynamicResource TextStrongColor}" />
+                <SolidColorBrush x:Key="ComboBoxItemForegroundDisabled" Color="{DynamicResource TextDisabledColor}" />
+                <SolidColorBrush x:Key="ComboBoxItemPillFillBrush" Color="{DynamicResource AccentColor}" />
+            </Style.Resources>
+        </Style>
+        <!-- Every NumericUpDown here holds whole numbers (ports, row counts, ms): step 1, no decimals. -->
+        <Style Selector="NumericUpDown">
+            <Setter Property="Increment" Value="1" />
+            <Setter Property="FormatString" Value="0" />
+            <Setter Property="ParsingNumberStyle" Value="Integer" />
+        </Style>
+        <Style Selector="MenuItem">
+            <Setter Property="CornerRadius" Value="0" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="MinHeight" Value="32" />
+        </Style>
+        <!-- Tooltips: same dark surface as the dropdowns, rounded, roomy, and a short fade plus 3px rise when they open. -->
+        <Style Selector="ToolTip">
+            <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderControlBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="12,9" />
+            <Setter Property="Foreground" Value="{DynamicResource TextStrongBrush}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="MaxWidth" Value="360" />
+            <Setter Property="Opacity" Value="0" />
+            <Setter Property="RenderTransform" Value="translate(0px, 3px)" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.16" />
+                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.16" Easing="CubicEaseOut" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="ToolTip:open">
+            <Setter Property="Opacity" Value="1" />
+            <Setter Property="RenderTransform" Value="translate(0px, 0px)" />
+        </Style>
+        <!-- The one on/off switch of the app: accent pill. Use ToggleButton Classes="pillToggle" everywhere, never ToggleSwitch. -->
+        <Style Selector="ToggleButton.pillToggle">
+            <Setter Property="Width" Value="36" />
+            <Setter Property="Height" Value="20" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border x:Name="Track" Background="{DynamicResource SurfaceTrackBrush}" BorderBrush="{DynamicResource BorderMidBrush}" BorderThickness="1" CornerRadius="10">
+                        <Ellipse x:Name="Knob" Width="12" Height="12" Fill="{DynamicResource TextMenuBrush}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="3,0,0,0" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="ToggleButton.pillToggle:pointerover /template/ Border#Track">
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
+        </Style>
+        <Style Selector="ToggleButton.pillToggle:checked /template/ Border#Track">
+            <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+        </Style>
+        <Style Selector="ToggleButton.pillToggle:checked /template/ Ellipse#Knob">
+            <Setter Property="HorizontalAlignment" Value="Right" />
+            <Setter Property="Margin" Value="0,0,3,0" />
+            <Setter Property="Fill" Value="{DynamicResource OnAccentBrush}" />
+        </Style>
+        <!-- ToggleSwitch (still used with text in the settings): same accent as the pill when on, also while hovered or pressed. -->
+        <Style Selector="ToggleSwitch:checked /template/ Border#SwitchKnobBounds, ToggleSwitch:checked:pointerover /template/ Border#SwitchKnobBounds, ToggleSwitch:checked:pressed /template/ Border#SwitchKnobBounds">
+            <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+        </Style>
+        <Style Selector="ToggleButton.pillToggle:disabled">
+            <Setter Property="Opacity" Value="0.4" />
+        </Style>
+        <!-- Too long text is cut with an ellipsis instead of running over its neighbours. Has no effect on wrapping text. -->
+        <Style Selector="TextBlock">
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        </Style>
+
+  <!-- SPainter: menu bar under the native caption (same look as AditoHub). -->
+  <Style Selector="Border.menuBar">
+    <Setter Property="Background" Value="{DynamicResource SurfaceInputBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource SeparatorBrush}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+  </Style>
+  <Style Selector="Border.menuBar > Grid > Menu">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMenuBrush}" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Height" Value="30" />
+  </Style>
+
+  <Style Selector="ctl|PanelToolbar">
+    <Setter Property="Margin" Value="0,0,0,6" />
+  </Style>
+
+  <!-- Floating card on top of the viewport (overlay toolbar, perf panel). -->
+  <Style Selector="Border.overlayCard">
+    <Setter Property="Margin" Value="10" />
+    <Setter Property="Padding" Value="6,4" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Background" Value="{DynamicResource OverlayBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+
+  <!-- Progress bar: slim accent bar on a dark track. -->
+  <Style Selector="ProgressBar">
+    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceTrackBrush}" />
+    <Setter Property="MinHeight" Value="6" />
+    <Setter Property="Height" Value="6" />
+    <Setter Property="CornerRadius" Value="3" />
+  </Style>
+
+  <!-- Dims and blocks the area below while a long process runs (bake). The card in the middle shows the progress. -->
+  <Style Selector="Border.lockOverlay">
+    <Setter Property="Background" Value="{DynamicResource OverlayBrush}" />
+  </Style>
+  <Style Selector="Border.lockCard">
+    <Setter Property="Padding" Value="20,16" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderControlBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Width" Value="360" />
+  </Style>
+
+  <!-- Base font size of the app is 12 (AditoHub standard). Inherited by every control in a window. -->
+  <Style Selector="Window">
+    <Setter Property="FontSize" Value="12" />
+  </Style>
+
+  <!-- Brush outline that follows the pointer in the viewport. -->
+  <Style Selector="Ellipse.brushCursor">
+    <Setter Property="Stroke" Value="{DynamicResource TextStrongBrush}" />
+    <Setter Property="StrokeThickness" Value="1" />
+    <Setter Property="StrokeDashArray" Value="3,2" />
+  </Style>
+
+  <!-- Shelf tiles -->
+  <Style Selector="StackPanel.shelfItem">
+    <Setter Property="Width" Value="104" />
+    <Setter Property="Spacing" Value="4" />
+    <Setter Property="Margin" Value="2" />
+  </Style>
+  <Style Selector="TextBlock.shelfName">
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="MaxWidth" Value="100" />
+  </Style>
+
+  <!-- Text roles -->
+  <Style Selector="TextBlock.mono">
+    <Setter Property="FontFamily" Value="{DynamicResource MonoFont}" />
+    <Setter Property="FontSize" Value="11" />
+  </Style>
+  <Style Selector="ListBox.mono">
+    <Setter Property="FontFamily" Value="{DynamicResource MonoFont}" />
+    <Setter Property="FontSize" Value="11" />
+  </Style>
+  <Style Selector="TextBlock.muted">
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+  </Style>
+  <Style Selector="TextBox.compact">
+    <Setter Property="MinHeight" Value="26" />
+    <Setter Property="Padding" Value="6,3" />
+  </Style>
+</Styles>

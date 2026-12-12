@@ -1,0 +1,25 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sty="using:FluentAvalonia.Styling"
+             xmlns:local="using:SPainter.App"
+             x:Class="SPainter.App.App"
+             Name="SPainter"
+             RequestedThemeVariant="Dark">
+  <Application.DataTemplates>
+    <local:ViewLocator />
+  </Application.DataTemplates>
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceInclude Source="avares://Dock.Avalonia.Themes.Fluent/Presets/Ide/Default.axaml" />
+        <ResourceInclude Source="avares://SPainter/Theme/Tokens.axaml" />
+        <ResourceInclude Source="avares://SPainter/Theme/Controls.axaml" />
+      </ResourceDictionary.MergedDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
+  <Application.Styles>
+    <sty:FluentAvaloniaTheme PreferUserAccentColor="False" CustomAccentColor="#009294" PreferSystemTheme="False" />
+    <DockFluentTheme DensityStyle="Compact" />
+    <StyleInclude Source="avares://SPainter/Theme/Styles.axaml" />
+  </Application.Styles>
+</Application>

@@ -1,0 +1,197 @@
+using SPainter.Core.Document;
+using SPainter.Core.Parameters;
+
+namespace SPainter.Core.Commands;
+
+/// <summary>Sets one parameter. Consecutive sets of the same parameter merge into one undo step.</summary>
+public sealed class SetParameterCommand(IParameterOwner owner, string parameterId, object? value) : ICommand
+{
+    readonly IParameterOwner layer = owner;
+    object _value = owner.Parameters.Schema[parameterId].Coerce(value);
+    object? _old;
+    public IParameterOwner Layer => layer;
+    public string ParameterId => parameterId;
+    public string Label => $"Set {layer.Parameters.Schema[parameterId].Label}";
+
+    public void Execute(CommandContext ctx)
+    {
+        _old ??= layer.Parameters[parameterId];
+        layer.Parameters.Set(parameterId, _value);
+        ctx.Report(new ParameterChanged((Node)layer, parameterId));
+    }
+
+    public void Undo(CommandContext ctx)
+    {
+        layer.Parameters.Set(parameterId, _old);
+        ctx.Report(new ParameterChanged((Node)layer, parameterId));
+    }
+
+    public bool TryMerge(ICommand next)
+    {
+        if (next is not SetParameterCommand n || n.Layer != layer || n.ParameterId != parameterId) return false;
+        _value = n._value;
+        return true;
+    }
+}
+
+/// <summary>Generic property change on a node (name, visibility, opacity, blend, resolution).</summary>
+public sealed class SetPropertyCommand<T>(Node node, string property, Func<T> get, Action<T> set, T value, string label) : ICommand
+{
+    T _old = default!;
+    bool _captured;
+    T _value = value;
+    public string Label => label;
+
+    public void Execute(CommandContext ctx)
+    {
+        if (!_captured) { _old = get(); _captured = true; }
+        set(_value);
+        ctx.Report(new PropertyChanged(node, property));
+    }
+
+    public void Undo(CommandContext ctx)
+    {
+        set(_old);
+        ctx.Report(new PropertyChanged(node, property));
+    }
+
+    public bool TryMerge(ICommand next)
+    {
+        if (next is not SetPropertyCommand<T> n || !ReferenceEquals(n.Node, node) || n.Property != property) return false;
+        _value = n._value;
+        return true;
+    }
+
+    Node Node => node;
+    string Property => property;
+}
+
+public static class LayerCommands
+{
+    public static ICommand Rename(Node n, string name) => new SetPropertyCommand<string>(n, nameof(Node.Name), () => n.Name, v => n.Name = v, name, $"Rename to '{name}'");
+    public static ICommand SetVisible(Layer l, bool v) => new SetPropertyCommand<bool>(l, nameof(Layer.Visible), () => l.Visible, x => l.Visible = x, v, v ? "Show Layer" : "Hide Layer");
+    public static ICommand SetOpacity(Layer l, float v) => new SetPropertyCommand<float>(l, nameof(Layer.Opacity), () => l.Opacity, x => l.Opacity = x, Math.Clamp(v, 0, 1), "Set Opacity");
+    public static ICommand SetBlend(Layer l, BlendMode b) => new SetPropertyCommand<BlendMode>(l, nameof(Layer.Blend), () => l.Blend, x => l.Blend = x, b, $"Blend {b}");
+    public static ICommand SetAnchor(Layer l, bool v) => new SetPropertyCommand<bool>(l, nameof(Layer.IsAnchor), () => l.IsAnchor, x => l.IsAnchor = x, v, v ? $"Anchor {l.Name}" : $"Remove Anchor {l.Name}");
+    public static ICommand SetMaskVisible(MaskEffect m, bool v) => new SetPropertyCommand<bool>(m, nameof(MaskEffect.Visible), () => m.Visible, x => m.Visible = x, v, v ? "Show Mask Effect" : "Hide Mask Effect");
+    public static ICommand SetMaskOpacity(MaskEffect m, float v) => new SetPropertyCommand<float>(m, nameof(MaskEffect.Opacity), () => m.Opacity, x => m.Opacity = x, Math.Clamp(v, 0, 1), "Set Mask Opacity");
+    public static ICommand SetMaskBlend(MaskEffect m, MaskBlend b) => new SetPropertyCommand<MaskBlend>(m, nameof(MaskEffect.Blend), () => m.Blend, x => m.Blend = x, b, $"Mask Blend {b}");
+    /// <summary>All bake settings in one undo step.</summary>
+    public static ICommand SetBake(BakeSettingsNode b, BakeValues values) =>
+        new SetPropertyCommand<BakeValues>(b, "Settings", () => b.Values, b.Apply, values, "Bake Settings");
+    public static ICommand SetExportFolder(Project p, string folder) => new SetPropertyCommand<string>(p, nameof(Project.ExportFolder), () => p.ExportFolder, x => p.ExportFolder = x, folder, "Set Export Folder");
+    public static ICommand SetExportTemplate(Project p, string id) => new SetPropertyCommand<string>(p, nameof(Project.ExportTemplateId), () => p.ExportTemplateId, x => p.ExportTemplateId = x, id, "Set Export Template");
+    public static ICommand SetPartVisible(MeshPartNode p, bool v) => new SetPropertyCommand<bool>(p, nameof(MeshPartNode.Visible), () => p.Visible, x => p.Visible = x, v, v ? $"Show {p.Name}" : $"Hide {p.Name}");
+    public static ICommand SetResolution(TextureSet s, int size) => new SetPropertyCommand<int>(s, nameof(TextureSet.Resolution), () => s.Resolution, x => s.Resolution = x,
+        size is 256 or 512 or 1024 or 2048 or 4096 ? size : throw new Parameters.ParameterException($"Resolution {size} is not supported. Use 256, 512, 1024, 2048 or 4096."), $"Resolution {size}");
+}
+
+/// <summary>Inserts a layer into a stack or group (index = position from bottom; -1 = top).</summary>
+public sealed class AddLayerCommand(ILayerContainer container, Layer layer, int index = -1) : ICommand
+{
+    readonly Node _parent = (Node)container;
+    int _index = index;
+    public Layer Layer => layer;
+    public string Label => $"Add {layer.Name}";
+
+    public void Execute(CommandContext ctx)
+    {
+        if (_index < 0 || _index > container.Layers.Count) _index = container.Layers.Count;
+        container.Layers.Insert(_index, layer);
+        layer.Parent = _parent;
+        ctx.Report(new NodeAdded(layer, _parent, _index));
+    }
+
+    public void Undo(CommandContext ctx)
+    {
+        container.Layers.RemoveAt(_index);
+        layer.Parent = null;
+        ctx.Report(new NodeRemoved(layer, _parent, _index));
+    }
+}
+
+public sealed class RemoveLayerCommand(Layer layer) : ICommand
+{
+    readonly ILayerContainer _container = layer.Parent as ILayerContainer ?? throw new InvalidOperationException("Layer is not in a stack.");
+    readonly Node _parent = layer.Parent!;
+    int _index;
+    public string Label => $"Remove {layer.Name}";
+
+    public void Execute(CommandContext ctx)
+    {
+        _index = _container.Layers.IndexOf(layer);
+        _container.Layers.RemoveAt(_index);
+        layer.Parent = null;
+        ctx.Report(new NodeRemoved(layer, _parent, _index));
+    }
+
+    public void Undo(CommandContext ctx)
+    {
+        _container.Layers.Insert(_index, layer);
+        layer.Parent = _parent;
+        ctx.Report(new NodeAdded(layer, _parent, _index));
+    }
+}
+
+public sealed class MoveLayerCommand(Layer layer, int to) : ICommand
+{
+    readonly ILayerContainer _stack = layer.Parent as ILayerContainer ?? throw new InvalidOperationException("Layer is not in a stack.");
+    int _from;
+    public string Label => $"Move {layer.Name}";
+
+    public void Execute(CommandContext ctx) { _from = _stack.Layers.IndexOf(layer); Move(ctx, _from, to); }
+    public void Undo(CommandContext ctx) => Move(ctx, to, _from);
+
+    void Move(CommandContext ctx, int from, int target)
+    {
+        target = Math.Clamp(target, 0, _stack.Layers.Count - 1);
+        _stack.Layers.RemoveAt(from);
+        _stack.Layers.Insert(target, layer);
+        ctx.Report(new NodeMoved(layer, from, target));
+    }
+}
+
+/// <summary>Inserts a mask effect into a layer's mask stack (index from bottom; -1 = top).</summary>
+public sealed class AddMaskCommand(Layer layer, MaskEffect mask, int index = -1) : ICommand
+{
+    int _index = index;
+    public MaskEffect Mask => mask;
+    public string Label => $"Add {mask.Name}";
+
+    public void Execute(CommandContext ctx)
+    {
+        if (_index < 0 || _index > layer.Masks.Count) _index = layer.Masks.Count;
+        layer.Masks.Insert(_index, mask);
+        mask.Parent = layer;
+        ctx.Report(new NodeAdded(mask, layer, _index));
+    }
+
+    public void Undo(CommandContext ctx)
+    {
+        layer.Masks.RemoveAt(_index);
+        mask.Parent = null;
+        ctx.Report(new NodeRemoved(mask, layer, _index));
+    }
+}
+
+public sealed class RemoveMaskCommand(MaskEffect mask) : ICommand
+{
+    readonly Layer _layer = mask.Parent as Layer ?? throw new InvalidOperationException("Mask effect is not on a layer.");
+    int _index;
+    public string Label => $"Remove {mask.Name}";
+
+    public void Execute(CommandContext ctx)
+    {
+        _index = _layer.Masks.IndexOf(mask);
+        _layer.Masks.RemoveAt(_index);
+        mask.Parent = null;
+        ctx.Report(new NodeRemoved(mask, _layer, _index));
+    }
+
+    public void Undo(CommandContext ctx)
+    {
+        _layer.Masks.Insert(_index, mask);
+        mask.Parent = _layer;
+        ctx.Report(new NodeAdded(mask, _layer, _index));
+    }
+}

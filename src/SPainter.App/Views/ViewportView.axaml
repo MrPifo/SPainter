@@ -1,0 +1,37 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:SPainter.App.ViewModels"
+             xmlns:ctl="using:SPainter.App.Controls"
+             xmlns:vp="using:SPainter.App.Viewport"
+             x:Class="SPainter.App.Views.ViewportView"
+             x:DataType="vm:ViewportDocumentViewModel">
+  <Grid>
+    <vp:ViewportControl x:Name="Viewport" Session="{Binding Session}" Is2D="{Binding Is2D}" Focusable="True" />
+    <Canvas IsHitTestVisible="False">
+      <Ellipse x:Name="BrushCursor" Classes="brushCursor" IsVisible="False" />
+    </Canvas>
+    <!-- Overlays are normal Avalonia controls on top of the D3D12 image (no airspace issue). -->
+    <Border HorizontalAlignment="Left" VerticalAlignment="Top" Classes="overlayCard">
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <ctl:AccentComboBox x:Name="EnvBox" Size="Small" MinWidth="110" ToolTip.Tip="Environment" />
+        <ctl:AccentComboBox x:Name="ToneBox" Size="Small" MinWidth="100" ToolTip.Tip="Tonemapper" />
+        <ctl:AccentComboBox x:Name="ViewBox" Size="Small" MinWidth="120" ToolTip.Tip="Channel view (C)" />
+        <TextBlock Text="Exposure" VerticalAlignment="Center" Classes="muted" />
+        <Slider x:Name="ExposureSlider" Width="100" Minimum="-4" Maximum="4" Value="0" VerticalAlignment="Center" />
+        <ctl:AccentButton x:Name="SunToggle" Size="Small" IsToggle="True" IsChecked="True" Content="Sun" ToolTip.Tip="Sun light with ray-traced shadows" />
+        <TextBlock Text="Power" VerticalAlignment="Center" Classes="muted" />
+        <Slider x:Name="SunSlider" Width="80" Minimum="0" Maximum="8" Value="1.5" VerticalAlignment="Center" ToolTip.Tip="Sun intensity" />
+        <TextBlock Text="Sun Rot" VerticalAlignment="Center" Classes="muted" />
+        <Slider x:Name="SunRotSlider" Width="90" Minimum="0" Maximum="6.283" Value="0.9" VerticalAlignment="Center" ToolTip.Tip="Sun direction around the model" />
+        <ctl:AccentButton x:Name="ShadowToggle" Size="Small" IsToggle="True" IsChecked="True" Content="Ground" ToolTip.Tip="Shadow catcher: shadow and contact darkening on an invisible ground" />
+        <ctl:AccentButton x:Name="FxaaToggle" Size="Small" IsToggle="True" IsChecked="True" Content="FXAA" ToolTip.Tip="FXAA anti-aliasing on top of 4x MSAA" />
+        <ctl:AccentButton x:Name="AoToggle" Size="Small" IsToggle="True" IsChecked="True" Content="AO" ToolTip.Tip="Baked mesh ambient occlusion in the viewport (export is not affected)" />
+      </StackPanel>
+    </Border>
+    <Border x:Name="PerfPanel" HorizontalAlignment="Right" VerticalAlignment="Top" Classes="overlayCard" IsHitTestVisible="False">
+      <TextBlock x:Name="PerfText" Classes="mono" />
+    </Border>
+    <TextBlock HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="12,8" Classes="muted" FontSize="11" IsHitTestVisible="False"
+               Text="Orbit: MMB / LMB · Pan: Shift+MMB · Zoom: wheel / Ctrl+MMB · Double-click: pivot · F: frame" />
+  </Grid>
+</UserControl>

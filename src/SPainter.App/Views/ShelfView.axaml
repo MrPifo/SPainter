@@ -1,0 +1,34 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:SPainter.App.ViewModels"
+             xmlns:ctl="using:SPainter.App.Controls"
+             x:Class="SPainter.App.Views.ShelfView"
+             x:DataType="vm:ShelfToolViewModel">
+  <DockPanel Margin="6">
+    <Grid DockPanel.Dock="Top" ColumnDefinitions="220,*,Auto" Margin="0,0,0,6">
+      <ctl:AccentComboBox Size="Small" ItemsSource="{x:Static vm:ShelfToolViewModel.Categories}" SelectedItem="{Binding Category}" />
+      <TextBox Grid.Column="1" Classes="compact" Text="{Binding Search}" Watermark="Search" Margin="6,0" />
+      <ctl:PanelToolbar Grid.Column="2">
+        <TextBlock Classes="muted" Text="{Binding Count}" VerticalAlignment="Center" Margin="0,0,6,0" />
+        <ctl:AccentComboBox Size="Small" ItemsSource="{x:Static vm:ShelfToolViewModel.Projections}" SelectedItem="{Binding Projection}" ToolTip.Tip="Projection for texture sets" />
+        <ctl:AccentButton Size="Small" Icon="plus" Content="Apply" IsFilled="True" Accent="{DynamicResource AccentColor}" Command="{Binding ApplyCommand}" CommandParameter="{x:Null}" ToolTip.Tip="Apply the selected entry (or double-click)" />
+        <ctl:AccentButton Size="Small" Icon="upload" Content="Import Folder" Click="OnImportFolder" ToolTip.Tip="Copy a folder of PBR images into the library as texture sets" />
+        <ctl:AccentButton Size="Small" Icon="download" Content="Save Material" Command="{Binding SaveMaterialCommand}" ToolTip.Tip="Save the selected texture set as a material" />
+        <ctl:AccentButton Size="Small" Icon="layers" Content="Save Smart Material" Command="{Binding SaveSmartMaterialCommand}" ToolTip.Tip="Save the selected layer (or the whole stack) as a smart material" />
+      </ctl:PanelToolbar>
+    </Grid>
+    <ListBox ItemsSource="{Binding Items}" SelectedItem="{Binding Selected}" Background="Transparent" DoubleTapped="OnDoubleTapped">
+      <ListBox.ItemsPanel>
+        <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+      </ListBox.ItemsPanel>
+      <ListBox.ItemTemplate>
+        <DataTemplate x:DataType="vm:ShelfItemViewModel">
+          <StackPanel Classes="shelfItem" ToolTip.Tip="{Binding Description}">
+            <Image Source="{Binding Thumbnail}" Width="96" Height="96" />
+            <TextBlock Text="{Binding Name}" Classes="shelfName" />
+          </StackPanel>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+  </DockPanel>
+</UserControl>

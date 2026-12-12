@@ -1,0 +1,6 @@
+{
+  "name": "Sperlich.SPainterLink.Editor",
+  "rootNamespace": "Sperlich.SPainterLink",
+  "includePlatforms": ["Editor"],
+  "autoReferenced": true
+}

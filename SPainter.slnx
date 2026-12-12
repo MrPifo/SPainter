@@ -1,0 +1,18 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SPainter.Core/SPainter.Core.csproj" />
+    <Project Path="src/SPainter.Gpu/SPainter.Gpu.csproj" />
+    <Project Path="src/SPainter.Rendering/SPainter.Rendering.csproj" />
+    <Project Path="src/SPainter.IO/SPainter.IO.csproj" />
+    <Project Path="src/SPainter.Engine/SPainter.Engine.csproj" />
+    <Project Path="src/SPainter.Export/SPainter.Export.csproj" />
+    <Project Path="src/SPainter.Mcp/SPainter.Mcp.csproj" />
+    <Project Path="src/SPainter.Application/SPainter.Application.csproj" />
+    <Project Path="src/SPainter.App/SPainter.App.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SPainter.Core.Tests/SPainter.Core.Tests.csproj" />
+    <Project Path="tests/SPainter.Architecture.Tests/SPainter.Architecture.Tests.csproj" />
+    <Project Path="tests/SPainter.IO.Tests/SPainter.IO.Tests.csproj" />
+  </Folder>
+</Solution>

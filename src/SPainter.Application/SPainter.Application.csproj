@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>SPainter.Application</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SPainter.Core\SPainter.Core.csproj" />
+    <ProjectReference Include="..\SPainter.Rendering\SPainter.Rendering.csproj" />
+    <ProjectReference Include="..\SPainter.IO\SPainter.IO.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,677 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using SPainter.Core.Commands;
+using SPainter.Core.Document;
+using Node = SPainter.Core.Document.Node;
+using SPainter.Core.Geometry;
+using SPainter.Rendering;
+using Vortice.Direct3D12;
+using Vortice.DXGI;
+
+namespace SPainter.Engine;
+
+public readonly record struct PickRequest(Vector3 Origin, Vector3 Direction);
+
+/// <summary>Surface hit under the cursor. Part = index into the model parts, Triangle = index in that part.</summary>
+public readonly record struct PickResult(bool Hit, Vector3 Position, Vector3 Normal, float Distance, int Part, int Triangle, Vector2 Uv);
+
+/// <summary>One brush imprint: a world-space sphere. Flow scales how much one dab adds within the stroke.</summary>
+public readonly record struct BrushDab(Vector3 Center, float Radius, float Flow, float Angle);
+
+/// <summary>Camera axes for the brush stamp (alphas are projected along the view).</summary>
+public readonly record struct StrokeCamera(Vector3 Position, Vector3 Right, Vector3 Up, Vector3 Forward);
+
+public enum FillScope { Part, Triangle, Island, TextureSet }
+
+[Flags]
+public enum PaintChannels : uint { None = 0, Color = 1, Roughness = 2, Metallic = 4, Height = 8, Emission = 16, Opacity = 32 }
+
+/// <summary>What the brush puts down. Colors are linear.</summary>
+public sealed record BrushMaterial
+{
+    public Vector3 Color { get; init; } = new(0.8f, 0.8f, 0.8f);
+    public float Roughness { get; init; } = 0.5f;
+    public float Metallic { get; init; }
+    public float Height { get; init; }
+    public Vector3 Emission { get; init; }
+    public float OpacityValue { get; init; } = 1;
+    public PaintChannels Channels { get; init; } = PaintChannels.Color | PaintChannels.Roughness | PaintChannels.Metallic;
+    /// <summary>Upper limit of one stroke (flow builds up to it).</summary>
+    public float Opacity { get; init; } = 1;
+    public float Hardness { get; init; } = 0.6f;
+    public bool Erase { get; init; }
+    /// <summary>Alpha (stamp shape) as a single-channel texture, or null for a round brush.</summary>
+    public BrushAlpha? Alpha { get; init; }
+    /// <summary>Skip texels hidden from the camera (ray query). Off = paint through.</summary>
+    public bool Occlusion { get; init; } = true;
+    /// <summary>Dabs are in UV space (2D view): center.xy = UV (v up), radius in UV units.</summary>
+    public bool UvSpace { get; init; }
+}
+
+/// <summary>A brush alpha on the GPU (R8, square). Create through <see cref="MaterialEngine.CreateAlpha"/>.</summary>
+public sealed class BrushAlpha(GpuTexture texture, string name) : IDisposable
+{
+    public string Name { get; } = name;
+    internal GpuTexture Texture { get; } = texture;
+    public void Dispose() => Texture.Dispose();
+}
+
+/// <summary>Painted pixels of one paint layer (4 textures) or paint mask (1 texture), for saving.</summary>
+public sealed record PaintBlob(EntityId Target, int Size, bool IsMask, byte[][] Textures);
+
+/// <summary>
+/// Paint store and brush engine. Paint layers keep color+a, (rough, a, metal, a), (height, a, opacity, a), emission+a
+/// as RGBA16F; paint masks one R16F. A stroke copies the textures once at the start (GPU copy), dabs blend from that copy
+/// with a coverage buffer (flow builds up to the opacity limit), and marks 64x64 tiles. At the end only those tiles are
+/// read back for undo (plan 6: tile snapshots).
+/// </summary>
+public sealed unsafe partial class MaterialEngine : IPixelSurface
+{
+    public const int TileSize = 64;
+    const int MaxDabs = 4096;
+
+    sealed class PaintTextures(GpuTexture[] textures, int size, bool isMask) : IDisposable
+    {
+        public GpuTexture[] Textures { get; } = textures;
+        public int Size { get; } = size;
+        public bool IsMask { get; } = isMask;
+        public void Dispose() { foreach (var t in Textures) t.Dispose(); }
+    }
+
+    sealed class Stroke
+    {
+        public required Node Target;
+        public required TextureSet Set;
+        public required SetMaps Maps;
+        public required PaintTextures Paint;
+        public required GpuTexture[] Start;
+        public required GpuTexture Cov;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct BrushParams
+    {
+        public uint Pos, Nrm, Tlas, Cov, T0, T1, T2, T3, S0, S1, S2, S3, Flags, Size, TileSize, TilesPerRow, DabCount, Mode, Channels, Alpha;
+        public Vector3 Color; public float Opacity;
+        public float Rough, Metal, Height, Hardness;
+        public Vector3 Emission; public uint Occlusion;
+        public Vector3 CamPos; public float Bias;
+        public Vector3 CamRight; public float OpacityValue;
+        public Vector3 CamUp; public uint UvSpace;
+        public Vector3 CamFwd; public float Pad1;
+        public uint Ids, Nearest, Islands, FillMode, FillPart, FillTriangle, FillIsland, Pad2;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct GpuDab { public Vector3 Center; public float Radius, Flow, Angle, Pad0, Pad1; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct GpuPickHit { public Vector3 Pos; public float T; public Vector3 Normal; public uint Instance; public Vector2 Uv; public uint Primitive, Hit; }
+
+    readonly Dictionary<EntityId, PaintTextures> _paint = [];
+    readonly Dictionary<(GpuMesh Part, int Unused), (int[] Islands, ID3D12Resource Buffer, uint Srv)> _islands = [];
+    Stroke? _stroke;
+    UploadBuffer? _brushBuffer, _dabBuffer, _rayBuffer, _zeroBuffer;
+    ID3D12Resource? _flags, _hits;
+    uint _flagsUav, _hitsUav;
+    int _flagsCapacity, _hitsCapacity;
+
+    /// <summary>Initial pixels for paint targets of a loaded project. Called once per target, when it is first needed.</summary>
+    public Func<EntityId, PaintBlob?>? PaintSource { get; set; }
+
+    public bool IsStroking => _stroke != null;
+    public bool HasPaint(EntityId id) => _paint.ContainsKey(id);
+
+    // ---------- Store ----------
+
+    static bool IsMaskTarget(Node n) => n is MaskEffect;
+
+    PaintTextures EnsurePaint(Node target, int size, ID3D12GraphicsCommandList4? openList = null)
+    {
+        if (_paint.TryGetValue(target.Id, out var existing) && existing.Size == size) return existing;
+        var isMask = IsMaskTarget(target);
+        var created = CreatePaint(size, isMask, target.Name);
+        if (existing != null)
+        {
+            // Resolution changed: resample (bilinear). Runs in its own submission so the old textures can go.
+            BuildPipelines();
+            Upload.OneShot(_gpu, list =>
+            {
+                list.SetComputeRootSignature(_rs);
+                list.SetPipelineState(_resample);
+                for (var i = 0; i < created.Textures.Length; i++)
+                {
+                    existing.Textures[i].ToSrv(list); created.Textures[i].ToUav(list);
+                    Dispatch(list, size, existing.Textures[i].Srv, created.Textures[i].Uav, (uint)size, 0);
+                    created.Textures[i].ToSrv(list);
+                }
+            });
+            existing.Dispose();
+        }
+        else if (PaintSource?.Invoke(target.Id) is { } blob && blob.Textures.Length == created.Textures.Length)
+        {
+            var temp = CreatePaint(blob.Size, isMask, "load");
+            for (var i = 0; i < blob.Textures.Length; i++) UploadTexture(temp.Textures[i], blob.Textures[i]);
+            if (blob.Size == size) { created.Dispose(); created = temp; }
+            else
+            {
+                _paint[target.Id] = temp;
+                return EnsurePaint(target, size, openList);
+            }
+        }
+        _paint[target.Id] = created;
+        return created;
+    }
+
+    PaintTextures CreatePaint(int size, bool isMask, string name) => isMask
+        ? new PaintTextures([new GpuTexture(_gpu, Format.R16_Float, size, name + " paint mask")], size, true)
+        : new PaintTextures(Enumerable.Range(0, 4).Select(i => new GpuTexture(_gpu, Format.R16G16B16A16_Float, size, $"{name} paint {i}")).ToArray(), size, false);
+
+    static int BytesPerTexel(GpuTexture t) => t.Format switch
+    {
+        Format.R16_Float or Format.R8G8_UNorm => 2,
+        Format.R32_UInt or Format.R32_Float or Format.R8G8B8A8_UNorm or Format.R16G16_Float => 4,
+        Format.R8_UNorm => 1,
+        Format.R32G32B32A32_Float => 16,
+        _ => 8,
+    };
+
+    /// <summary>Resizes the paint of every target in the set to the set resolution (before compositing).</summary>
+    void SyncPaintSizes(TextureSet set, int size)
+    {
+        void Walk(ILayerContainer c)
+        {
+            foreach (var l in c.Layers)
+            {
+                if (l is PaintLayer && (_paint.ContainsKey(l.Id) || PaintSource?.Invoke(l.Id) != null)) EnsurePaint(l, size);
+                foreach (var m in l.Masks)
+                    if (m.Type.TypeId == "sp.mask.paint" && (_paint.ContainsKey(m.Id) || PaintSource?.Invoke(m.Id) != null)) EnsurePaint(m, size);
+                if (l is GroupLayer g) Walk(g);
+            }
+        }
+        Walk(set.Stack);
+    }
+
+    /// <summary>Drops all painted pixels (new or opened project).</summary>
+    public void ResetPaint()
+    {
+        CancelStroke();
+        _gpu.Queue.Flush();
+        foreach (var p in _paint.Values) p.Dispose();
+        _paint.Clear();
+        foreach (var s in _sets.Values) s.ForceComposite = true;
+    }
+
+    /// <summary>Reads back all painted pixels of the given targets (save).</summary>
+    public IEnumerable<PaintBlob> ExportPaint(IEnumerable<EntityId> targets)
+    {
+        foreach (var id in targets)
+            if (_paint.TryGetValue(id, out var p))
+                yield return new PaintBlob(id, p.Size, p.IsMask, p.Textures.Select(t => Readback.Texture(_gpu, t, BytesPerTexel(t))).ToArray());
+    }
+
+    void UploadTexture(GpuTexture tex, byte[] tight)
+    {
+        var bpp = BytesPerTexel(tex);
+        var desc = tex.Resource.Description;
+        PlacedSubresourceFootPrint fp; uint rows; ulong rowSize, total;
+        _gpu.Device.GetCopyableFootprints(desc, 0, 1, 0, &fp, &rows, &rowSize, out total);
+        using var staging = _gpu.Device.CreateCommittedResource(new HeapProperties(HeapType.Upload), HeapFlags.None, ResourceDescription.Buffer(total), ResourceStates.GenericRead);
+        void* p;
+        staging.Map(0, null, &p);
+        fixed (byte* src = tight)
+            for (var y = 0; y < tex.Size; y++)
+                Buffer.MemoryCopy(src + (long)y * tex.Size * bpp, (byte*)p + y * (long)fp.Footprint.RowPitch, tex.Size * bpp, tex.Size * bpp);
+        staging.Unmap(0);
+        var footprint = fp;
+        Upload.OneShot(_gpu, list =>
+        {
+            tex.To(list, ResourceStates.CopyDest);
+            list.CopyTextureRegion(new TextureCopyLocation(tex.Resource, 0), 0, 0, 0, new TextureCopyLocation(staging, footprint));
+            tex.ToSrv(list);
+        });
+    }
+
+    public BrushAlpha CreateAlpha(string name, byte[] gray, int size)
+    {
+        var tex = new GpuTexture(_gpu, Format.R8_UNorm, size, "Alpha " + name);
+        var desc = tex.Resource.Description;
+        PlacedSubresourceFootPrint fp; uint rows; ulong rowSize, total;
+        _gpu.Device.GetCopyableFootprints(desc, 0, 1, 0, &fp, &rows, &rowSize, out total);
+        using var staging = _gpu.Device.CreateCommittedResource(new HeapProperties(HeapType.Upload), HeapFlags.None, ResourceDescription.Buffer(total), ResourceStates.GenericRead);
+        void* p;
+        staging.Map(0, null, &p);
+        fixed (byte* src = gray)
+            for (var y = 0; y < size; y++) Buffer.MemoryCopy(src + (long)y * size, (byte*)p + y * (long)fp.Footprint.RowPitch, size, size);
+        staging.Unmap(0);
+        var footprint = fp;
+        Upload.OneShot(_gpu, list =>
+        {
+            tex.To(list, ResourceStates.CopyDest);
+            list.CopyTextureRegion(new TextureCopyLocation(tex.Resource, 0), 0, 0, 0, new TextureCopyLocation(staging, footprint));
+            tex.ToSrv(list);
+        });
+        return new BrushAlpha(tex, name);
+    }
+
+    // ---------- Picking ----------
+
+    public PickResult[] Pick(ReadOnlySpan<PickRequest> rays)
+    {
+        if (_scene == null || _model == null || rays.Length == 0) return new PickResult[rays.Length];
+        BuildPipelines();
+        var n = rays.Length;
+        _rayBuffer = Ensure(_rayBuffer, n * 32, "pick rays");
+        var dst = (float*)_rayBuffer.Ptr;
+        for (var i = 0; i < n; i++)
+        {
+            var d = Vector3.Normalize(rays[i].Direction);
+            dst[i * 8] = rays[i].Origin.X; dst[i * 8 + 1] = rays[i].Origin.Y; dst[i * 8 + 2] = rays[i].Origin.Z;
+            dst[i * 8 + 4] = d.X; dst[i * 8 + 5] = d.Y; dst[i * 8 + 6] = d.Z;
+        }
+        var raySrv = _rayBuffer.Srv(_gpu, 32, n);
+        EnsureHits(n);
+        using var readback = _gpu.Device.CreateCommittedResource(new HeapProperties(HeapType.Readback), HeapFlags.None, ResourceDescription.Buffer((ulong)(n * 48)), ResourceStates.CopyDest);
+        try
+        {
+            Upload.OneShot(_gpu, list =>
+            {
+                list.SetComputeRootSignature(_rs);
+                list.SetPipelineState(_pick);
+                var k = stackalloc uint[] { raySrv, _hitsUav, _scene.TlasSrv, _scene.TableSrv, (uint)n, 0, 0, 0 };
+                list.SetComputeRoot32BitConstants(0, 8, k, 0);
+                list.Dispatch((uint)(n + 63) / 64, 1, 1);
+                list.ResourceBarrierTransition(_hits!, ResourceStates.UnorderedAccess, ResourceStates.CopySource);
+                list.CopyBufferRegion(readback, 0, _hits, 0, (ulong)(n * 48));
+                list.ResourceBarrierTransition(_hits!, ResourceStates.CopySource, ResourceStates.UnorderedAccess);
+            });
+        }
+        finally { _gpu.Bindless.Free(raySrv); }
+        var result = new PickResult[n];
+        void* p;
+        readback.Map(0, null, &p);
+        var hits = (GpuPickHit*)p;
+        for (var i = 0; i < n; i++)
+        {
+            var h = hits[i];
+            result[i] = h.Hit == 0 ? default : new PickResult(true, h.Pos, h.Normal, h.T, (int)h.Instance, (int)h.Primitive, h.Uv);
+        }
+        readback.Unmap(0);
+        return result;
+    }
+
+    /// <summary>Part and triangle under a UV coordinate of a set (2D view fill), from the ID raster.</summary>
+    public PickResult PickUv(TextureSet set, Vector2 uv)
+    {
+        var maps = Update(set, true);
+        if (maps == null || uv.X < 0 || uv.Y < 0 || uv.X > 1 || uv.Y > 1) return default;
+        var x = Math.Clamp((int)(uv.X * maps.Size), 0, maps.Size - 1);
+        var y = Math.Clamp((int)((1 - uv.Y) * maps.Size), 0, maps.Size - 1);
+        var tile = ReadTiles([maps.Ids], [(x / TileSize, y / TileSize)])[0].Data;
+        var id = MemoryMarshal.Cast<byte, uint>(tile)[(y % TileSize) * TileSize + x % TileSize];
+        return id == 0 ? default : new PickResult(true, default, default, 0, (int)(id >> 24) - 1, (int)(id & 0xFFFFFF), uv);
+    }
+
+    /// <summary>Material slot (texture set name) of a picked triangle.</summary>
+    public string? MaterialAt(PickResult hit)
+    {
+        if (!hit.Hit || _model == null || hit.Part >= _model.Parts.Count) return null;
+        var index = hit.Triangle * 3;
+        return _model.Parts[hit.Part].Source.SubmeshesOrAll.FirstOrDefault(s => index >= s.IndexStart && index < s.IndexStart + s.IndexCount).Material;
+    }
+
+    void EnsureHits(int n)
+    {
+        if (_hits != null && _hitsCapacity >= n) return;
+        _gpu.Queue.Flush();
+        if (_hits != null) { _gpu.Bindless.Free(_hitsUav); _hits.Dispose(); }
+        _hitsCapacity = Math.Max(n, 256);
+        _hits = _gpu.Device.CreateCommittedResource(new HeapProperties(HeapType.Default), HeapFlags.None,
+            ResourceDescription.Buffer((ulong)(_hitsCapacity * 48), ResourceFlags.AllowUnorderedAccess), ResourceStates.UnorderedAccess);
+        _hitsUav = _gpu.Bindless.CreateUav(_hits, new UnorderedAccessViewDescription
+        {
+            Format = Format.Unknown, ViewDimension = UnorderedAccessViewDimension.Buffer,
+            Buffer = new BufferUnorderedAccessView { NumElements = (uint)_hitsCapacity, StructureByteStride = 48 },
+        });
+    }
+
+    /// <summary>Composited base color (linear RGBA) of a set at a UV coordinate (eyedropper).</summary>
+    public Vector4 SampleColor(TextureSet set, Vector2 uv)
+    {
+        var maps = Update(set, true);
+        if (maps == null) return Vector4.Zero;
+        var x = Math.Clamp((int)(uv.X * maps.Size), 0, maps.Size - 1);
+        var y = Math.Clamp((int)((1 - uv.Y) * maps.Size), 0, maps.Size - 1);
+        var tile = ReadTiles([maps.Color], [(x / TileSize, y / TileSize)])[0].Data; // RGBA16F
+        var halves = MemoryMarshal.Cast<byte, Half>(tile);
+        var i = ((y % TileSize) * TileSize + x % TileSize) * 4;
+        return new Vector4((float)halves[i], (float)halves[i + 1], (float)halves[i + 2], (float)halves[i + 3]);
+    }
+
+    // ---------- Strokes ----------
+
+    /// <summary>Starts a stroke on a paint layer or paint mask of <paramref name="set"/>.</summary>
+    public void BeginStroke(Node target, TextureSet set)
+    {
+        if (target is not (PaintLayer or MaskEffect { Type.TypeId: "sp.mask.paint" })) throw new InvalidOperationException("Paint only works on a paint layer or a paint mask.");
+        CancelStroke();
+        var maps = Update(set, true) ?? throw new InvalidOperationException("No model loaded.");
+        var paint = EnsurePaint(target, maps.Size);
+        var start = paint.Textures.Select(t => new GpuTexture(_gpu, t.Format, maps.Size, "stroke start")).ToArray();
+        var cov = new GpuTexture(_gpu, Format.R16_Float, maps.Size, "stroke coverage");
+        var tilesPerRow = (maps.Size + TileSize - 1) / TileSize;
+        EnsureFlags(tilesPerRow * tilesPerRow);
+        Upload.OneShot(_gpu, list =>
+        {
+            for (var i = 0; i < start.Length; i++)
+            {
+                paint.Textures[i].To(list, ResourceStates.CopySource);
+                start[i].To(list, ResourceStates.CopyDest);
+                list.CopyResource(start[i].Resource, paint.Textures[i].Resource);
+                paint.Textures[i].ToSrv(list); start[i].ToSrv(list);
+            }
+            list.SetComputeRootSignature(_rs);
+            list.SetPipelineState(_clearPaint);
+            cov.ToUav(list);
+            Dispatch(list, maps.Size, 0, cov.Uav, (uint)maps.Size, 0);
+            list.ResourceBarrierTransition(_flags!, ResourceStates.UnorderedAccess, ResourceStates.CopyDest);
+            list.CopyBufferRegion(_flags, 0, _zeroBuffer!.Resource, 0, (ulong)(tilesPerRow * tilesPerRow * 4));
+            list.ResourceBarrierTransition(_flags!, ResourceStates.CopyDest, ResourceStates.UnorderedAccess);
+        });
+        _stroke = new Stroke { Target = target, Set = set, Maps = maps, Paint = paint, Start = start, Cov = cov };
+    }
+
+    public void StrokeDabs(ReadOnlySpan<BrushDab> dabs, BrushMaterial brush, StrokeCamera cam)
+    {
+        if (_stroke is not { } s || dabs.Length == 0) return;
+        for (var offset = 0; offset < dabs.Length; offset += MaxDabs)
+        {
+            var chunk = dabs.Slice(offset, Math.Min(MaxDabs, dabs.Length - offset));
+            _dabBuffer = Ensure(_dabBuffer, MaxDabs * 32, "dabs");
+            var d = (GpuDab*)_dabBuffer.Ptr;
+            for (var i = 0; i < chunk.Length; i++) d[i] = new GpuDab { Center = chunk[i].Center, Radius = chunk[i].Radius, Flow = chunk[i].Flow, Angle = chunk[i].Angle };
+            Run(s, brush, cam, chunk.Length, _dabs!, null);
+        }
+    }
+
+    public void StrokeFill(FillScope scope, PickResult hit, BrushMaterial brush)
+    {
+        if (_stroke is not { } s) return;
+        Run(s, brush, default, 0, _fill!, (scope, hit));
+    }
+
+    void Run(Stroke s, BrushMaterial brush, StrokeCamera cam, int dabCount, ID3D12PipelineState pso, (FillScope Scope, PickResult Hit)? fill)
+    {
+        var (bmin, bmax) = _model!.Source.Bounds();
+        var size = s.Maps.Size;
+        var tilesPerRow = (size + TileSize - 1) / TileSize;
+        var t = s.Paint.Textures;
+        var mode = s.Paint.IsMask ? (brush.Erase ? 3u : 2u) : (brush.Erase ? 1u : 0u);
+        var bp = new BrushParams
+        {
+            Pos = s.Maps.Position.Srv, Nrm = s.Maps.Normal.Srv, Tlas = _scene?.TlasSrv ?? NoTexture, Cov = s.Cov.Uav,
+            T0 = t[0].Uav, T1 = t.Length > 1 ? t[1].Uav : 0, T2 = t.Length > 2 ? t[2].Uav : 0, T3 = t.Length > 3 ? t[3].Uav : 0,
+            S0 = s.Start[0].Srv, S1 = t.Length > 1 ? s.Start[1].Srv : 0, S2 = t.Length > 2 ? s.Start[2].Srv : 0, S3 = t.Length > 3 ? s.Start[3].Srv : 0,
+            Flags = _flagsUav, Size = (uint)size, TileSize = TileSize, TilesPerRow = (uint)tilesPerRow,
+            DabCount = (uint)dabCount, Mode = mode, Channels = (uint)brush.Channels, Alpha = brush.Alpha?.Texture.Srv ?? NoTexture,
+            Color = brush.Color, Opacity = brush.Opacity, Rough = brush.Roughness, Metal = brush.Metallic, Height = brush.Height, Hardness = brush.Hardness,
+            Emission = brush.Emission, Occlusion = brush.Occlusion && _scene != null ? 1u : 0, CamPos = cam.Position, Bias = (bmax - bmin).Length() * 2e-4f,
+            CamRight = cam.Right, OpacityValue = brush.OpacityValue, CamUp = cam.Up, CamFwd = cam.Forward, UvSpace = brush.UvSpace ? 1u : 0u,
+            Ids = s.Maps.Ids.Srv, Nearest = s.Maps.Nearest.Srv, Islands = NoTexture,
+        };
+        if (fill is { } f)
+        {
+            bp.FillMode = (uint)f.Scope;
+            bp.FillPart = (uint)Math.Max(0, f.Hit.Part);
+            bp.FillTriangle = (uint)Math.Max(0, f.Hit.Triangle);
+            if (f.Scope == FillScope.Island && f.Hit.Hit && f.Hit.Part < _model.Parts.Count)
+            {
+                var isl = Islands(_model.Parts[f.Hit.Part]);
+                bp.Islands = isl.Srv;
+                bp.FillIsland = (uint)isl.Islands[f.Hit.Triangle];
+            }
+        }
+        _brushBuffer = Ensure(_brushBuffer, sizeof(BrushParams), "brush");
+        *(BrushParams*)_brushBuffer.Ptr = bp;
+        var brushSrv = _brushBuffer.Srv(_gpu, sizeof(BrushParams), 1);
+        var dabSrv = dabCount > 0 ? _dabBuffer!.Srv(_gpu, 32, dabCount) : NoTexture;
+        try
+        {
+            Upload.OneShot(_gpu, list =>
+            {
+                list.SetComputeRootSignature(_rs);
+                foreach (var tex in t) tex.ToUav(list);
+                s.Cov.ToUav(list);
+                list.SetPipelineState(pso);
+                var k = stackalloc uint[] { brushSrv, dabSrv, 0, 0 };
+                list.SetComputeRoot32BitConstants(0, 4, k, 0);
+                list.Dispatch((uint)(size + 7) / 8, (uint)(size + 7) / 8, 1);
+                foreach (var tex in t) tex.ToSrv(list);
+            });
+        }
+        finally
+        {
+            _gpu.Bindless.Free(brushSrv);
+            if (dabSrv != NoTexture) _gpu.Bindless.Free(dabSrv);
+        }
+        s.Maps.ForceComposite = true;
+    }
+
+    /// <summary>Ends the stroke: before/after pixels of the touched tiles, for the undo command. Empty when nothing changed.</summary>
+    public (IReadOnlyList<TileSnapshot> Before, IReadOnlyList<TileSnapshot> After, Node Target) EndStroke()
+    {
+        if (_stroke is not { } s) return ([], [], null!);
+        _stroke = null;
+        try
+        {
+            var size = s.Maps.Size;
+            var tilesPerRow = (size + TileSize - 1) / TileSize;
+            var tileCount = tilesPerRow * tilesPerRow;
+            using var flagsRead = _gpu.Device.CreateCommittedResource(new HeapProperties(HeapType.Readback), HeapFlags.None, ResourceDescription.Buffer((ulong)tileCount * 4), ResourceStates.CopyDest);
+            Upload.OneShot(_gpu, list =>
+            {
+                list.ResourceBarrierTransition(_flags!, ResourceStates.UnorderedAccess, ResourceStates.CopySource);
+                list.CopyBufferRegion(flagsRead, 0, _flags, 0, (ulong)tileCount * 4);
+                list.ResourceBarrierTransition(_flags!, ResourceStates.CopySource, ResourceStates.UnorderedAccess);
+            });
+            var dirty = new List<(int X, int Y)>();
+            void* fp;
+            flagsRead.Map(0, null, &fp);
+            for (var i = 0; i < tileCount; i++) if (((uint*)fp)[i] != 0) dirty.Add((i % tilesPerRow, i / tilesPerRow));
+            flagsRead.Unmap(0);
+            if (dirty.Count == 0) return ([], [], s.Target);
+            return (ReadTiles(s.Start, dirty), ReadTiles(s.Paint.Textures, dirty), s.Target);
+        }
+        finally { foreach (var t in s.Start) t.Dispose(); s.Cov.Dispose(); }
+    }
+
+    public void CancelStroke()
+    {
+        if (_stroke is not { } s) return;
+        _stroke = null;
+        foreach (var t in s.Start) t.Dispose();
+        s.Cov.Dispose();
+    }
+
+    List<TileSnapshot> ReadTiles(GpuTexture[] textures, List<(int X, int Y)> tiles)
+    {
+        var result = new List<TileSnapshot>(tiles.Count * textures.Length);
+        for (var ti = 0; ti < textures.Length; ti++)
+        {
+            var tex = textures[ti];
+            var bpp = BytesPerTexel(tex);
+            var pitch = (TileSize * bpp + 255) & ~255;
+            var tileBytes = (ulong)(pitch * TileSize);
+            using var buffer = _gpu.Device.CreateCommittedResource(new HeapProperties(HeapType.Readback), HeapFlags.None, ResourceDescription.Buffer(tileBytes * (ulong)tiles.Count), ResourceStates.CopyDest);
+            Upload.OneShot(_gpu, list =>
+            {
+                var before = tex.State;
+                tex.To(list, ResourceStates.CopySource);
+                for (var i = 0; i < tiles.Count; i++)
+                {
+                    var (x, y) = tiles[i];
+                    var fp = new PlacedSubresourceFootPrint { Offset = tileBytes * (ulong)i, Footprint = new SubresourceFootPrint(tex.Format, TileSize, TileSize, 1, (uint)pitch) };
+                    list.CopyTextureRegion(new TextureCopyLocation(buffer, fp), 0, 0, 0, new TextureCopyLocation(tex.Resource, 0),
+                        new Vortice.Mathematics.Box(x * TileSize, y * TileSize, 0, (x + 1) * TileSize, (y + 1) * TileSize, 1));
+                }
+                tex.To(list, before);
+            });
+            void* p;
+            buffer.Map(0, null, &p);
+            for (var i = 0; i < tiles.Count; i++)
+            {
+                var data = new byte[TileSize * TileSize * bpp];
+                fixed (byte* dst = data)
+                    for (var row = 0; row < TileSize; row++)
+                        Buffer.MemoryCopy((byte*)p + (long)tileBytes * i + row * pitch, dst + row * TileSize * bpp, TileSize * bpp, TileSize * bpp);
+                result.Add(new TileSnapshot(ti, tiles[i].X, tiles[i].Y, data));
+            }
+            buffer.Unmap(0);
+        }
+        return result;
+    }
+
+    /// <summary>Undo/redo: writes tile snapshots back into the paint textures.</summary>
+    public void WriteTiles(EntityId target, int tileSize, IReadOnlyList<TileSnapshot> tiles)
+    {
+        if (tiles.Count == 0 || !_paint.TryGetValue(target, out var paint)) return;
+        foreach (var group in tiles.GroupBy(t => t.Texture))
+        {
+            var tex = paint.Textures[group.Key];
+            var bpp = BytesPerTexel(tex);
+            var pitch = (tileSize * bpp + 255) & ~255;
+            var tileBytes = pitch * tileSize;
+            var list0 = group.ToList();
+            using var staging = _gpu.Device.CreateCommittedResource(new HeapProperties(HeapType.Upload), HeapFlags.None, ResourceDescription.Buffer((ulong)(tileBytes * list0.Count)), ResourceStates.GenericRead);
+            void* p;
+            staging.Map(0, null, &p);
+            for (var i = 0; i < list0.Count; i++)
+                fixed (byte* src = list0[i].Data)
+                    for (var row = 0; row < tileSize; row++)
+                        Buffer.MemoryCopy(src + row * tileSize * bpp, (byte*)p + (long)tileBytes * i + row * pitch, tileSize * bpp, tileSize * bpp);
+            staging.Unmap(0);
+            Upload.OneShot(_gpu, list =>
+            {
+                tex.To(list, ResourceStates.CopyDest);
+                for (var i = 0; i < list0.Count; i++)
+                {
+                    var fp = new PlacedSubresourceFootPrint { Offset = (ulong)(tileBytes * i), Footprint = new SubresourceFootPrint(tex.Format, (uint)tileSize, (uint)tileSize, 1, (uint)pitch) };
+                    var (x, y) = (list0[i].TileX * tileSize, list0[i].TileY * tileSize);
+                    if (x >= tex.Size || y >= tex.Size) continue; // tiles from an older resolution
+                    list.CopyTextureRegion(new TextureCopyLocation(tex.Resource, 0), (uint)x, (uint)y, 0, new TextureCopyLocation(staging, fp));
+                }
+                tex.ToSrv(list);
+            });
+        }
+        foreach (var s in _sets.Values) s.ForceComposite = true;
+    }
+
+    // ---------- Helpers ----------
+
+    void EnsureFlags(int tiles)
+    {
+        _zeroBuffer = Ensure(_zeroBuffer, Math.Max(tiles, 1) * 4, "zeros");
+        new Span<byte>(_zeroBuffer.Ptr, tiles * 4).Clear();
+        if (_flags != null && _flagsCapacity >= tiles) return;
+        _gpu.Queue.Flush();
+        if (_flags != null) { _gpu.Bindless.Free(_flagsUav); _flags.Dispose(); }
+        _flagsCapacity = tiles;
+        _flags = _gpu.Device.CreateCommittedResource(new HeapProperties(HeapType.Default), HeapFlags.None,
+            ResourceDescription.Buffer((ulong)tiles * 4, ResourceFlags.AllowUnorderedAccess), ResourceStates.UnorderedAccess);
+        _flagsUav = _gpu.Bindless.CreateUav(_flags, new UnorderedAccessViewDescription
+        {
+            Format = Format.R32_Typeless, ViewDimension = UnorderedAccessViewDimension.Buffer,
+            Buffer = new BufferUnorderedAccessView { NumElements = (uint)tiles, Flags = BufferUnorderedAccessViewFlags.Raw },
+        });
+    }
+
+    UploadBuffer Ensure(UploadBuffer? b, int bytes, string name)
+    {
+        if (b != null && b.Capacity >= bytes) return b;
+        _gpu.Queue.Flush();
+        b?.Dispose();
+        return new UploadBuffer(_gpu.Device, Math.Max(bytes, 256), name);
+    }
+
+    (int[] Islands, uint Srv) Islands(GpuMesh part)
+    {
+        if (_islands.TryGetValue((part, 0), out var e)) return (e.Islands, e.Srv);
+        var islands = UvIslands.Compute(part.Source);
+        var bytes = MemoryMarshal.AsBytes(islands.AsSpan());
+        var buffer = Upload.Buffer(_gpu, bytes, ResourceStates.AllShaderResource);
+        var srv = _gpu.Bindless.CreateSrv(buffer, new ShaderResourceViewDescription
+        {
+            Format = Format.Unknown, ViewDimension = ShaderResourceViewDimension.Buffer, Shader4ComponentMapping = ShaderComponentMapping.Default,
+            Buffer = new BufferShaderResourceView { NumElements = (uint)Math.Max(1, islands.Length), StructureByteStride = 4 },
+        });
+        _islands[(part, 0)] = (islands, buffer, srv);
+        return (islands, srv);
+    }
+
+    void DisposePaint()
+    {
+        CancelStroke();
+        foreach (var p in _paint.Values) p.Dispose();
+        _paint.Clear();
+        foreach (var e in _islands.Values) { _gpu.Bindless.Free(e.Srv); e.Buffer.Dispose(); }
+        _islands.Clear();
+        foreach (var b in new[] { _brushBuffer, _dabBuffer, _rayBuffer, _zeroBuffer }) b?.Dispose();
+        if (_flags != null) { _gpu.Bindless.Free(_flagsUav); _flags.Dispose(); }
+        if (_hits != null) { _gpu.Bindless.Free(_hitsUav); _hits.Dispose(); }
+    }
+}
+
+/// <summary>Persistently mapped upload-heap buffer (reused between waited submissions).</summary>
+sealed unsafe class UploadBuffer : IDisposable
+{
+    public ID3D12Resource Resource { get; }
+    public byte* Ptr { get; }
+    public int Capacity { get; }
+
+    public UploadBuffer(ID3D12Device device, int bytes, string name)
+    {
+        Capacity = bytes;
+        Resource = device.CreateCommittedResource(new HeapProperties(HeapType.Upload), HeapFlags.None, ResourceDescription.Buffer((ulong)bytes), ResourceStates.GenericRead);
+        Resource.Name = name;
+        void* p;
+        Resource.Map(0, null, &p);
+        Ptr = (byte*)p;
+    }
+
+    /// <summary>A structured-buffer SRV over the first <paramref name="count"/> elements. Free it after use.</summary>
+    public uint Srv(Gpu.GpuDevice gpu, int stride, int count) => gpu.Bindless.CreateSrv(Resource, new ShaderResourceViewDescription
+    {
+        Format = Format.Unknown, ViewDimension = ShaderResourceViewDimension.Buffer, Shader4ComponentMapping = ShaderComponentMapping.Default,
+        Buffer = new BufferShaderResourceView { NumElements = (uint)Math.Max(1, count), StructureByteStride = (uint)stride },
+    });
+
+    public void Dispose() { Resource.Unmap(0); Resource.Dispose(); }
+}
+
+/// <summary>UV islands: triangles connected through shared UV coordinates get the same island id.</summary>
+public static class UvIslands
+{
+    public static int[] Compute(MeshData mesh)
+    {
+        var tris = mesh.Indices.Length / 3;
+        var parent = Enumerable.Range(0, tris).ToArray();
+        int Find(int x) { while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
+        var owner = new Dictionary<Vector2, int>();
+        for (var t = 0; t < tris; t++)
+            for (var k = 0; k < 3; k++)
+            {
+                var uv = mesh.Vertices[mesh.Indices[t * 3 + k]].Uv;
+                if (owner.TryGetValue(uv, out var other)) parent[Find(t)] = Find(other);
+                else owner[uv] = t;
+            }
+        var ids = new Dictionary<int, int>();
+        var result = new int[tris];
+        for (var t = 0; t < tris; t++)
+        {
+            var r = Find(t);
+            if (!ids.TryGetValue(r, out var id)) ids[r] = id = ids.Count;
+            result[t] = id;
+        }
+        return result;
+    }
+}

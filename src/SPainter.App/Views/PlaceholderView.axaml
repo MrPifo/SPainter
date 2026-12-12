@@ -1,0 +1,7 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:SPainter.App.ViewModels"
+             x:Class="SPainter.App.Views.PlaceholderView"
+             x:DataType="vm:PlaceholderToolViewModel">
+  <TextBlock Text="{Binding Text}" Classes="muted" TextWrapping="Wrap" Margin="12" />
+</UserControl>

@@ -1,0 +1,328 @@
+using System.IO.Hashing;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+using SPainter.Core.Document;
+using SPainter.Core.Geometry;
+using SPainter.Core.Parameters;
+using SPainter.IO.Mesh;
+
+namespace SPainter.IO.ProjectFiles;
+
+/// <summary>Painted pixels of one paint layer (4 RGBA16F textures) or paint mask (1 R16F), tightly packed rows.</summary>
+public sealed record PaintData(Guid Target, int Size, bool IsMask, byte[][] Textures);
+
+/// <summary>
+/// The .spt project file: SQLite with the document as JSON and an embedded copy of the mesh file (plan E6).
+/// Saving writes a temp file and moves it into place. Opening prefers the original mesh path (keeps auto-reload)
+/// and falls back to the embedded copy when the original is gone or different.
+/// </summary>
+public static class ProjectFile
+{
+    public const string Extension = ".spt";
+    public const int SchemaVersion = 1;
+
+    public static void Save(Project project, string path) => Save(project, path, []);
+
+    public static void Save(Project project, string path, IReadOnlyCollection<PaintData> paint)
+    {
+        var tmp = path + ".tmp";
+        if (File.Exists(tmp)) File.Delete(tmp);
+        using (var db = Open(tmp))
+        {
+            Exec(db, "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+            Exec(db, "CREATE TABLE document(id INTEGER PRIMARY KEY, json TEXT NOT NULL)");
+            Exec(db, "CREATE TABLE mesh(id INTEGER PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL, hash TEXT NOT NULL, data BLOB NOT NULL)");
+            Exec(db, "CREATE TABLE resources(path TEXT PRIMARY KEY, hash TEXT NOT NULL, name TEXT NOT NULL, data BLOB NOT NULL)");
+            Exec(db, "CREATE TABLE paint(target TEXT NOT NULL, texture INTEGER NOT NULL, size INTEGER NOT NULL, mask INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(target, texture))");
+            using var tx = db.BeginTransaction();
+            Exec(db, "INSERT INTO meta VALUES('schema', $v)", ("$v", SchemaVersion.ToString()));
+            Exec(db, "INSERT INTO meta VALUES('app', $v)", ("$v", "SPainter " + typeof(ProjectFile).Assembly.GetName().Version?.ToString(3)));
+            Exec(db, "INSERT INTO meta VALUES('saved', $v)", ("$v", DateTime.UtcNow.ToString("O")));
+            Exec(db, "INSERT INTO document VALUES(1, $v)", ("$v", DocumentJson.Write(project)));
+            var src = project.Mesh.SourcePath;
+            if (src.Length > 0 && File.Exists(src))
+            {
+                var data = File.ReadAllBytes(src);
+                Exec(db, "INSERT INTO mesh VALUES(1, $n, $p, $h, $d)", ("$n", Path.GetFileName(src)), ("$p", src), ("$h", Hash(data)), ("$d", data));
+            }
+            // Images used by fill layers and masks travel with the project (hash-deduplicated by path).
+            foreach (var file in TexturePaths(project).Where(File.Exists))
+            {
+                var data = File.ReadAllBytes(file);
+                Exec(db, "INSERT INTO resources VALUES($p, $h, $n, $d)", ("$p", file), ("$h", Hash(data)), ("$n", Path.GetFileName(file)), ("$d", data));
+            }
+            foreach (var p in paint)
+                for (var i = 0; i < p.Textures.Length; i++)
+                    Exec(db, "INSERT INTO paint VALUES($t, $i, $s, $m, $d)", ("$t", p.Target.ToString()), ("$i", i), ("$s", p.Size), ("$m", p.IsMask ? 1 : 0), ("$d", Compress(p.Textures[i])));
+            tx.Commit();
+        }
+        SqliteConnection.ClearAllPools();
+        File.Move(tmp, path, true);
+    }
+
+    /// <summary>Loads the document and the mesh. <paramref name="meshCache"/> receives the embedded mesh when the original is missing.</summary>
+    public static Project Load(string path, string meshCache) => LoadWithPaint(path, meshCache).Project;
+
+    public static (Project Project, List<PaintData> Paint) LoadWithPaint(string path, string meshCache)
+    {
+        var paint = new List<PaintData>();
+        string json;
+        (string Name, string Path, string Hash, byte[] Data)? mesh = null;
+        using (var db = Open(path, readOnly: true))
+        {
+            var schema = int.Parse(Scalar(db, "SELECT value FROM meta WHERE key='schema'") ?? "0");
+            if (schema > SchemaVersion) throw new InvalidDataException($"'{System.IO.Path.GetFileName(path)}' was saved by a newer SPainter (schema {schema}). Please update.");
+            json = Scalar(db, "SELECT json FROM document WHERE id=1") ?? throw new InvalidDataException("The project file has no document.");
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = "SELECT name, path, hash, data FROM mesh WHERE id=1";
+            using var r = cmd.ExecuteReader();
+            if (r.Read()) mesh = (r.GetString(0), r.GetString(1), r.GetString(2), (byte[])r["data"]);
+            r.Close();
+            if (Scalar(db, "SELECT name FROM sqlite_master WHERE type='table' AND name='paint'") != null)
+            {
+                using var pc = db.CreateCommand();
+                pc.CommandText = "SELECT target, texture, size, mask, data FROM paint ORDER BY target, texture";
+                using var pr = pc.ExecuteReader();
+                var rows = new List<(Guid T, int I, int S, bool M, byte[] D)>();
+                while (pr.Read()) rows.Add((Guid.Parse(pr.GetString(0)), pr.GetInt32(1), pr.GetInt32(2), pr.GetInt32(3) != 0, Decompress((byte[])pr["data"])));
+                paint.AddRange(rows.GroupBy(x => x.T).Select(g => new PaintData(g.Key, g.First().S, g.First().M, g.OrderBy(x => x.I).Select(x => x.D).ToArray())));
+            }
+        }
+        SqliteConnection.ClearAllPools();
+        var project = DocumentJson.Read(json);
+        RestoreTextures(project, path, Path.Combine(meshCache, "textures"));
+        if (mesh is { } m)
+        {
+            var meshPath = m.Path;
+            if (!File.Exists(meshPath) || Hash(File.ReadAllBytes(meshPath)) != m.Hash)
+            {
+                Directory.CreateDirectory(meshCache);
+                meshPath = System.IO.Path.Combine(meshCache, $"{m.Hash[..12]}_{m.Name}");
+                if (!File.Exists(meshPath)) File.WriteAllBytes(meshPath, m.Data);
+            }
+            project.Mesh.Model = MeshImporter.Load(meshPath);
+            project.Mesh.SourcePath = meshPath;
+        }
+        return (project, paint);
+    }
+
+    static IEnumerable<string> TexturePaths(Project p) => p.Descendants().OfType<IParameterOwner>()
+        .SelectMany(o => o.Parameters.Schema.Parameters.Where(d => d.Type == ParameterType.Texture).Select(d => o.Parameters.Get<string>(d.Id)))
+        .Where(v => v.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Images whose file is gone are written from the embedded copy into the cache, and the parameters point there.</summary>
+    static void RestoreTextures(Project project, string sptPath, string cache)
+    {
+        var missing = TexturePaths(project).Where(f => !File.Exists(f)).ToList();
+        if (missing.Count == 0) return;
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        using (var db = Open(sptPath, readOnly: true))
+        {
+            if (Scalar(db, "SELECT name FROM sqlite_master WHERE type='table' AND name='resources'") == null) return;
+            foreach (var f in missing)
+            {
+                using var cmd = db.CreateCommand();
+                cmd.CommandText = "SELECT hash, name, data FROM resources WHERE path=$p";
+                cmd.Parameters.AddWithValue("$p", f);
+                using var r = cmd.ExecuteReader();
+                if (!r.Read()) continue;
+                Directory.CreateDirectory(cache);
+                var target = Path.Combine(cache, $"{r.GetString(0)[..12]}_{r.GetString(1)}");
+                if (!File.Exists(target)) File.WriteAllBytes(target, (byte[])r["data"]);
+                map[f] = target;
+            }
+        }
+        SqliteConnection.ClearAllPools();
+        foreach (var o in project.Descendants().OfType<IParameterOwner>())
+            foreach (var d in o.Parameters.Schema.Parameters.Where(d => d.Type == ParameterType.Texture))
+                if (map.TryGetValue(o.Parameters.Get<string>(d.Id), out var to)) o.Parameters.Set(d.Id, to);
+    }
+
+    static byte[] Compress(byte[] data)
+    {
+        using var ms = new MemoryStream();
+        using (var z = new System.IO.Compression.ZLibStream(ms, System.IO.Compression.CompressionLevel.Fastest)) z.Write(data);
+        return ms.ToArray();
+    }
+
+    static byte[] Decompress(byte[] data)
+    {
+        using var z = new System.IO.Compression.ZLibStream(new MemoryStream(data), System.IO.Compression.CompressionMode.Decompress);
+        using var ms = new MemoryStream();
+        z.CopyTo(ms);
+        return ms.ToArray();
+    }
+
+    static string Hash(byte[] data) => Convert.ToHexString(XxHash3.Hash(data));
+
+    static SqliteConnection Open(string path, bool readOnly = false)
+    {
+        var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Mode = readOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWriteCreate, Pooling = false }.ToString());
+        db.Open();
+        return db;
+    }
+
+    static void Exec(SqliteConnection db, string sql, params (string Name, object Value)[] args)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = sql;
+        foreach (var (n, v) in args) cmd.Parameters.AddWithValue(n, v);
+        cmd.ExecuteNonQuery();
+    }
+
+    static string? Scalar(SqliteConnection db, string sql)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = sql;
+        return cmd.ExecuteScalar() as string;
+    }
+}
+
+/// <summary>Document as JSON. Parameters are stored by id with typed values; unknown ids from newer versions are ignored.</summary>
+public static class DocumentJson
+{
+    public static string Write(Project p)
+    {
+        var root = new JsonObject
+        {
+            ["name"] = p.Name,
+            ["exportFolder"] = p.ExportFolder,
+            ["exportTemplate"] = p.ExportTemplateId,
+            ["bake"] = new JsonObject
+            {
+                ["highPoly"] = p.Bake.HighPolyPath, ["front"] = p.Bake.Front, ["rear"] = p.Bake.Rear, ["aoSamples"] = p.Bake.AoSamples, ["aoDistance"] = p.Bake.AoDistance,
+                ["aoBias"] = p.Bake.AoBias, ["aoUniform"] = p.Bake.AoUniform, ["ignoreBackfaces"] = p.Bake.IgnoreBackfaces,
+                ["curvatureRadius"] = p.Bake.CurvatureRadius, ["curvatureGain"] = p.Bake.CurvatureGain, ["smooth"] = p.Bake.Smooth,
+            },
+            ["mesh"] = new JsonObject
+            {
+                ["path"] = p.Mesh.SourcePath,
+                ["parts"] = new JsonArray([.. p.Mesh.Parts.Select(x => (JsonNode)new JsonObject { ["name"] = x.Name, ["visible"] = x.Visible })]),
+            },
+            ["textureSets"] = new JsonArray([.. p.TextureSets.Select(s => (JsonNode)new JsonObject
+            {
+                ["name"] = s.Name, ["resolution"] = s.Resolution, ["orphaned"] = s.IsOrphaned, ["layers"] = Layers(s.Stack),
+            })]),
+        };
+        return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    static JsonArray Layers(ILayerContainer c) => new([.. c.Layers.Select(l =>
+    {
+        var o = new JsonObject
+        {
+            ["id"] = l.Id.Value.ToString(), ["type"] = l.TypeId, ["name"] = l.Name, ["visible"] = l.Visible, ["anchor"] = l.IsAnchor, ["opacity"] = l.Opacity, ["blend"] = l.Blend.ToString(),
+            ["masks"] = new JsonArray([.. l.Masks.Select(m => (JsonNode)new JsonObject
+            {
+                ["id"] = m.Id.Value.ToString(), ["type"] = m.Type.TypeId, ["name"] = m.Name, ["visible"] = m.Visible, ["opacity"] = m.Opacity, ["blend"] = m.Blend.ToString(),
+                ["parameters"] = Params(m.Parameters),
+            })]),
+        };
+        if (l is IParameterOwner owner) o["parameters"] = Params(owner.Parameters);
+        if (l is GroupLayer g) o["layers"] = Layers(g);
+        if (l is InstanceLayer inst) o["source"] = inst.SourceId.Value.ToString();
+        return (JsonNode)o;
+    })]);
+
+    static JsonObject Params(ParameterBag bag)
+    {
+        var o = new JsonObject();
+        foreach (var d in bag.Schema.Parameters)
+            o[d.Id] = bag[d.Id] switch
+            {
+                ColorRgba c => new JsonArray(c.R, c.G, c.B, c.A),
+                float f => f,
+                int i => i,
+                bool b => b,
+                string s => s,
+                _ => null,
+            };
+        return o;
+    }
+
+    public static Project Read(string json)
+    {
+        var root = JsonNode.Parse(json)!.AsObject();
+        var p = new Project { Name = (string?)root["name"] ?? "Untitled", ExportFolder = (string?)root["exportFolder"] ?? "", ExportTemplateId = (string?)root["exportTemplate"] ?? "unity-urp-lit" };
+        if (root["bake"] is JsonObject bk)
+        {
+            p.Bake.HighPolyPath = (string?)bk["highPoly"] ?? "";
+            p.Bake.Front = (float?)bk["front"] ?? 0.01f; p.Bake.Rear = (float?)bk["rear"] ?? 0.01f;
+            p.Bake.AoSamples = (int?)bk["aoSamples"] ?? 48; p.Bake.AoDistance = (float?)bk["aoDistance"] ?? 0.25f;
+            p.Bake.AoBias = (float?)bk["aoBias"] ?? 0.0002f; p.Bake.AoUniform = (bool?)bk["aoUniform"] ?? false; p.Bake.IgnoreBackfaces = (bool?)bk["ignoreBackfaces"] ?? false;
+            p.Bake.CurvatureRadius = (float?)bk["curvatureRadius"] ?? 0.012f; p.Bake.CurvatureGain = (float?)bk["curvatureGain"] ?? 0;
+            p.Bake.Smooth = (int?)bk["smooth"] ?? 1;
+        }
+        var mesh = root["mesh"]!;
+        p.Mesh.SourcePath = (string?)mesh["path"] ?? "";
+        foreach (var part in mesh["parts"]!.AsArray())
+            p.Mesh.Parts.Add(new MeshPartNode { Name = (string)part!["name"]!, Visible = (bool)part["visible"]!, Parent = p.Mesh });
+        if (p.Mesh.SourcePath.Length == 0) p.Mesh.Model = ModelData.Default();
+        foreach (var s in root["textureSets"]!.AsArray())
+        {
+            var set = new TextureSet { Name = (string)s!["name"]!, Resolution = (int)s["resolution"]!, IsOrphaned = (bool)s["orphaned"]!, Parent = p };
+            ReadLayers(s["layers"]!.AsArray(), set.Stack, set.Stack);
+            p.TextureSets.Add(set);
+        }
+        if (!p.ActiveSets.Any()) throw new InvalidDataException("The project has no texture set.");
+        return p;
+    }
+
+    static void ReadLayers(JsonArray arr, ILayerContainer container, Node parent)
+    {
+        foreach (var n in arr)
+        {
+            var type = (string)n!["type"]!;
+            Layer layer = type switch
+            {
+                FillLayer.TypeIdValue => FillLayer.Create((string)n["name"]!),
+                GroupLayer.TypeIdValue => GroupLayer.Create((string)n["name"]!),
+                PaintLayer.TypeIdValue => PaintLayer.Create((string)n["name"]!),
+                InstanceLayer.TypeIdValue => new InstanceLayer { Name = (string)n["name"]!, SourceId = new EntityId(Guid.Parse((string)n["source"]!)) },
+                _ => throw new InvalidDataException($"Unknown layer type '{type}'. The file may come from a newer SPainter."),
+            };
+            layer.Parent = parent;
+            if (Guid.TryParse((string?)n["id"], out var lid)) layer.Id = new EntityId(lid);
+            layer.Visible = (bool)n["visible"]!;
+            layer.IsAnchor = (bool?)n["anchor"] ?? false;
+            layer.Opacity = (float)n["opacity"]!;
+            layer.Blend = Enum.Parse<BlendMode>((string)n["blend"]!);
+            if (layer is IParameterOwner owner) ReadParams(n["parameters"]?.AsObject(), owner.Parameters);
+            foreach (var m in n["masks"]!.AsArray())
+            {
+                var mask = MaskEffect.Create((string)m!["type"]!);
+                if (Guid.TryParse((string?)m["id"], out var mid)) mask.Id = new EntityId(mid);
+                mask.Name = (string)m["name"]!;
+                mask.Visible = (bool)m["visible"]!;
+                mask.Opacity = (float)m["opacity"]!;
+                mask.Blend = Enum.Parse<MaskBlend>((string)m["blend"]!);
+                mask.Parent = layer;
+                ReadParams(m["parameters"]?.AsObject(), mask.Parameters);
+                layer.Masks.Add(mask);
+            }
+            if (layer is GroupLayer g) ReadLayers(n["layers"]!.AsArray(), g, g);
+            container.Layers.Add(layer);
+        }
+    }
+
+    static void ReadParams(JsonObject? o, ParameterBag bag)
+    {
+        if (o == null) return;
+        foreach (var d in bag.Schema.Parameters)
+        {
+            if (o[d.Id] is not { } v) continue;
+            object? value = d.Type switch
+            {
+                ParameterType.Color => v.AsArray() is var a ? new ColorRgba((float)a[0]!, (float)a[1]!, (float)a[2]!, (float)a[3]!) : null,
+                ParameterType.Float => (float)v,
+                ParameterType.Int or ParameterType.Seed => (int)v,
+                ParameterType.Bool => (bool)v,
+                ParameterType.Enum or ParameterType.Texture => (string)v!,
+                _ => null,
+            };
+            if (value != null) bag.Set(d.Id, value);
+        }
+    }
+}

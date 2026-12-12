@@ -1,0 +1,430 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:ui="using:FluentAvalonia.UI.Controls"
+                    xmlns:ctl="using:SPainter.App.Controls">
+  <!-- Shared control themes, ported 1:1 from AditoHub (UI standard). Use AccentButton / AccentComboBox, never own button or dropdown styles per view. -->
+        <!-- Dropdown: Fluent ComboBox template plus optional leading icon and search box. Open animation lives in AccentComboBox.cs. -->
+        <ControlTheme x:Key="{x:Type ctl:AccentComboBox}" TargetType="ctl:AccentComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+            <!-- Non-virtualizing list: the search filter needs every row to exist. -->
+            <Setter Property="ItemsPanel"><ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate></Setter>
+            <!-- The placeholder text takes its vertical alignment from this property; the default (Top) pinned it to the upper edge. -->
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <DataValidationErrors>
+                        <Grid ColumnDefinitions="*,32">
+                            <Border Name="Background" Grid.Column="0" Grid.ColumnSpan="2" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}" MinWidth="{DynamicResource ComboBoxThemeMinWidth}" CornerRadius="{TemplateBinding CornerRadius}">
+                                <Border.Transitions>
+                                    <Transitions>
+                                        <BrushTransition Property="Background" Duration="0:0:0.14" />
+                                        <BrushTransition Property="BorderBrush" Duration="0:0:0.14" />
+                                    </Transitions>
+                                </Border.Transitions>
+                            </Border>
+                            <Border Name="HighlightBackground" Grid.Column="0" Grid.ColumnSpan="2" BorderThickness="{DynamicResource ComboBoxBackgroundBorderThicknessFocused}" Opacity="0"
+                                    Background="{DynamicResource ComboBoxBackgroundFocused}" BorderBrush="{DynamicResource ComboBoxBackgroundBorderBrushFocused}" />
+                            <Border Name="Pill" Classes="ComboBoxItemPill" Margin="1 0 0 0" Opacity="0" />
+                            <ctl:LucideIcon Grid.Column="0" Path="{TemplateBinding IconPath}" CurrentColor="{DynamicResource TextIconColor}" Width="14" Height="14" Margin="10,0,0,0"
+                                     HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False" IsVisible="{TemplateBinding HasIcon}" />
+                            <TextBlock x:Name="PlaceholderTextBlock" Grid.Column="0" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                       VerticalAlignment="{TemplateBinding VerticalContentAlignment}" Margin="{TemplateBinding ContentPadding}" Text="{TemplateBinding PlaceholderText}"
+                                       Foreground="{TemplateBinding PlaceholderForeground}">
+                                <TextBlock.IsVisible>
+                                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                        <Binding Path="SelectionBoxItem" RelativeSource="{RelativeSource TemplatedParent}" Converter="{x:Static ObjectConverters.IsNull}" />
+                                        <Binding Path="!IsEditable" RelativeSource="{RelativeSource TemplatedParent}" />
+                                    </MultiBinding>
+                                </TextBlock.IsVisible>
+                            </TextBlock>
+                            <ContentPresenter Name="ContentPresenter" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" Grid.Column="0"
+                                              Margin="{TemplateBinding ContentPadding}" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalContentAlignment="Center" VerticalAlignment="Center" />
+                            <TextBox Name="PART_EditableTextBox" Grid.Column="0" Padding="{TemplateBinding ContentPadding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                     VerticalAlignment="{TemplateBinding VerticalContentAlignment}" Foreground="{TemplateBinding Foreground}" Background="Transparent"
+                                     Text="{TemplateBinding Text, Mode=TwoWay}" PlaceholderText="{TemplateBinding PlaceholderText}" BorderThickness="0" IsVisible="{TemplateBinding IsEditable}">
+                                <TextBox.Resources>
+                                    <SolidColorBrush x:Key="TextControlBackgroundFocused">Transparent</SolidColorBrush>
+                                    <SolidColorBrush x:Key="TextControlBackgroundPointerOver">Transparent</SolidColorBrush>
+                                    <Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness>
+                                </TextBox.Resources>
+                            </TextBox>
+                            <Border Name="DropDownOverlay" Grid.Column="1" Background="Transparent" Margin="-4,4,4,4" Width="30" IsVisible="False" HorizontalAlignment="Right" />
+                            <ui:FAFontIcon Name="DropDownGlyph" Foreground="{DynamicResource ComboBoxDropDownGlyphForeground}" MinHeight="{DynamicResource ComboBoxMinHeight}" Grid.Row="1"
+                                           Grid.Column="1" IsHitTestVisible="False" Margin="0 0 14 0" FontFamily="{DynamicResource SymbolThemeFontFamily}" FontSize="12" Glyph="&#xE70D;"
+                                           HorizontalAlignment="Right" VerticalAlignment="Center" />
+                            <Popup Name="PART_Popup" WindowManagerAddShadowHint="False" IsOpen="{TemplateBinding IsDropDownOpen, Mode=TwoWay}"
+                                   MinWidth="{Binding Bounds.Width, RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="{TemplateBinding MaxDropDownHeight}"
+                                   PlacementTarget="Background" IsLightDismissEnabled="True" InheritsTransform="True">
+                                <Border Name="PopupBorder" Background="{DynamicResource ComboBoxDropDownBackground}" BorderBrush="{DynamicResource ComboBoxDropDownBorderBrush}"
+                                        BorderThickness="{DynamicResource ComboBoxDropdownBorderThickness}" Padding="{DynamicResource ComboBoxDropdownBorderPadding}" HorizontalAlignment="Stretch"
+                                        CornerRadius="{DynamicResource OverlayCornerRadius}" BackgroundSizing="InnerBorderEdge">
+                                    <Grid RowDefinitions="Auto,*">
+                                        <Border Grid.Row="0" Padding="6,6,6,4" IsVisible="{TemplateBinding SearchVisible}">
+                                            <TextBox Name="PART_SearchBox" PlaceholderText="Search" />
+                                        </Border>
+                                        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
+                                                      VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
+                                                      IsDeferredScrollingEnabled="{TemplateBinding (ScrollViewer.IsDeferredScrollingEnabled)}">
+                                            <StackPanel>
+                                                <ItemsPresenter Name="PART_ItemsPresenter" Margin="{DynamicResource ComboBoxDropdownContentMargin}" ItemsPanel="{TemplateBinding ItemsPanel}" />
+                                                <TextBlock Name="PART_NoResults" Text="No results" Foreground="{DynamicResource TextSubtleBrush}" FontSize="12" Margin="12,8,12,12" IsVisible="False" />
+                                            </StackPanel>
+                                        </ScrollViewer>
+                                    </Grid>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                    </DataValidationErrors>
+                </ControlTemplate>
+            </Setter>
+        </ControlTheme>
+        <!-- The one button (outline, filled, icon only). Logic and colors in AccentButton.cs. -->
+        <ControlTheme x:Key="{x:Type ctl:AccentButton}" TargetType="ctl:AccentButton">
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border x:Name="PART_Box" Background="{TemplateBinding FillBrush}" BorderBrush="{TemplateBinding EdgeBrush}" BorderThickness="1"
+                            CornerRadius="{TemplateBinding BoxCorner}" Height="{TemplateBinding BoxHeight}" Width="{TemplateBinding BoxWidth}" Padding="{TemplateBinding BoxPadding}">
+                        <Border.Transitions>
+                            <Transitions>
+                                <BrushTransition Property="Background" Duration="0:0:0.14" />
+                                <BrushTransition Property="BorderBrush" Duration="0:0:0.14" />
+                                <DoubleTransition Property="Opacity" Duration="0:0:0.18" />
+                            </Transitions>
+                        </Border.Transitions>
+                        <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <ctl:LucideIcon Path="{TemplateBinding IconPath}" CurrentColor="{TemplateBinding IconColor}" Width="{TemplateBinding IconSize}"
+                                     Height="{TemplateBinding IconSize}" IsVisible="{TemplateBinding ShowIcon}" VerticalAlignment="Center" />
+                            <ui:FAProgressRing IsActive="{TemplateBinding IsBusy}" IsVisible="{TemplateBinding IsBusy}" Width="{TemplateBinding IconSize}"
+                                               Height="{TemplateBinding IconSize}" Foreground="{TemplateBinding ContentBrush}" VerticalAlignment="Center" />
+                            <TextBlock Text="{TemplateBinding LabelText}" Foreground="{TemplateBinding ContentBrush}" FontSize="{TemplateBinding LabelFontSize}"
+                                       FontWeight="{TemplateBinding LabelWeight}" VerticalAlignment="Center" IsVisible="{TemplateBinding HasLabel}" />
+                            <ctl:LucideIcon Path="{TemplateBinding ChevronPath}" CurrentColor="{TemplateBinding IconColor}" Width="12" Height="12" VerticalAlignment="Center"
+                                     IsVisible="{TemplateBinding IsDropdown}" />
+                        </StackPanel>
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <!-- Scale on the control itself (as in the Avalonia docs): base scale(1) gives the transition a start value. -->
+            <Setter Property="RenderTransformOrigin" Value="50%,50%" />
+            <Setter Property="RenderTransform" Value="scale(1)" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.12" Easing="CubicEaseOut" />
+                </Transitions>
+            </Setter>
+            <Style Selector="^:pointerover /template/ Border#PART_Box">
+                <Setter Property="Background" Value="{TemplateBinding HoverFillBrush}" />
+                <Setter Property="BorderBrush" Value="{TemplateBinding HoverEdgeBrush}" />
+            </Style>
+            <Style Selector="^:pointerover">
+                <Setter Property="ZIndex" Value="1" />
+                <Setter Property="RenderTransform" Value="scale(1.02)" />
+            </Style>
+            <Style Selector="^:pressed">
+                <Setter Property="RenderTransform" Value="scale(0.97)" />
+            </Style>
+            <!-- Dropdown triggers (chevron button, class noScale) stay still. -->
+            <Style Selector="^[IsDropdown=True]:pointerover, ^.noScale:pointerover, ^[IsDropdown=True]:pressed, ^.noScale:pressed">
+                <Setter Property="RenderTransform" Value="scale(1)" />
+            </Style>
+            <Style Selector="^:pressed /template/ Border#PART_Box">
+                <Setter Property="Opacity" Value="0.8" />
+            </Style>
+            <Style Selector="^:disabled /template/ Border#PART_Box">
+                <Setter Property="Opacity" Value="0.38" />
+            </Style>
+            <Style Selector="^:focus-visible /template/ Border#PART_Box">
+                <Setter Property="BorderBrush" Value="{TemplateBinding HoverEdgeBrush}" />
+            </Style>
+        </ControlTheme>
+        <!-- Context/flyout menus (FAMenuFlyout): same dark palette as the rest of the UI. -->
+        <CornerRadius x:Key="OverlayCornerRadius">0</CornerRadius>
+        <Thickness x:Key="MenuFlyoutPresenterBorderThemeThickness">1</Thickness>
+        <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="{DynamicResource SurfaceMenuColor}" />
+        <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="{DynamicResource BorderColor}" />
+        <SolidColorBrush x:Key="MenuFlyoutSeparatorBackground" Color="{DynamicResource SeparatorColor}" />
+        <SolidColorBrush x:Key="MenuFlyoutItemBackground" Color="Transparent" />
+        <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPointerOver" Color="{DynamicResource SurfaceHoverColor}" />
+        <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPressed" Color="{DynamicResource SurfacePressedColor}" />
+        <SolidColorBrush x:Key="MenuFlyoutItemForeground" Color="{DynamicResource TextColor}" />
+        <SolidColorBrush x:Key="MenuFlyoutItemForegroundPointerOver" Color="{DynamicResource TextStrongColor}" />
+        <SolidColorBrush x:Key="MenuFlyoutItemForegroundPressed" Color="{DynamicResource TextStrongColor}" />
+        <SolidColorBrush x:Key="MenuFlyoutItemForegroundDisabled" Color="{DynamicResource TextDisabledColor}" />
+        <SolidColorBrush x:Key="MenuFlyoutItemKeyboardAcceleratorTextForeground" Color="{DynamicResource TextSubtleColor}" />
+        <SolidColorBrush x:Key="MenuFlyoutItemKeyboardAcceleratorTextForegroundPointerOver" Color="{DynamicResource TextHintColor}" />
+        <!-- Checkbox palette: dark recessed box, amber when checked, dark glyph on amber. -->
+        <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillUnchecked" Color="{DynamicResource SurfaceInputColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillUncheckedPointerOver" Color="{DynamicResource SurfaceMenuColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillUncheckedPressed" Color="{DynamicResource SurfaceHoverColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeUnchecked" Color="{DynamicResource TextDisabledColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeUncheckedPointerOver" Color="{DynamicResource TextHintColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeUncheckedPressed" Color="{DynamicResource TextIconColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillChecked" Color="{DynamicResource AccentColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" Color="{DynamicResource AccentBrightColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPressed" Color="{DynamicResource AccentDarkColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeChecked" Color="{DynamicResource AccentColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeCheckedPointerOver" Color="{DynamicResource AccentBrightColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeCheckedPressed" Color="{DynamicResource AccentDarkColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundChecked" Color="{DynamicResource OnAccentColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" Color="{DynamicResource OnAccentColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" Color="{DynamicResource OnAccentColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillIndeterminate" Color="{DynamicResource AccentColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillIndeterminatePointerOver" Color="{DynamicResource AccentBrightColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeIndeterminate" Color="{DynamicResource AccentColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeIndeterminatePointerOver" Color="{DynamicResource AccentBrightColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundIndeterminate" Color="{DynamicResource OnAccentColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundIndeterminatePointerOver" Color="{DynamicResource OnAccentColor}" />
+        <!-- FluentAvalonia ships no ContextMenu theme: the ControlTheme at the end fixes that. Do not remove. -->
+        <!-- Own CheckBox template (FluentAvalonia's resource-key overrides had no visible effect): 16px
+             recessed box, amber fill + dark tick when checked, dash when indeterminate. Chrome lives in
+             named parts so the :pointerover/:checked styles below can reach it. -->
+        <ControlTheme x:Key="AppCheckBox" TargetType="CheckBox">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                        <Grid ColumnDefinitions="Auto,*">
+                            <Border Name="Box" Width="18" Height="18" CornerRadius="5" VerticalAlignment="Center" RenderTransformOrigin="50%,50%"
+                                    Background="{DynamicResource SurfaceInputDisabledBrush}" BorderBrush="{DynamicResource TextDisabledBrush}" BorderThickness="1.5">
+                                <Border.Transitions>
+                                    <Transitions>
+                                        <BrushTransition Property="Background" Duration="0:0:0.12" />
+                                        <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
+                                        <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.1" />
+                                    </Transitions>
+                                </Border.Transitions>
+                                <Panel>
+                                    <Viewbox Name="Tick" Width="11" Height="11" Opacity="0" RenderTransformOrigin="50%,50%" RenderTransform="scale(0.5)">
+                                        <Viewbox.Transitions>
+                                            <Transitions>
+                                                <DoubleTransition Property="Opacity" Duration="0:0:0.12" />
+                                                <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.16" Easing="BackEaseOut" />
+                                            </Transitions>
+                                        </Viewbox.Transitions>
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="M20,6 L9,17 L4,12" Stroke="{DynamicResource OnAccentBrush}" StrokeThickness="3.4" StrokeLineCap="Round" StrokeJoin="Round" />
+                                        </Canvas>
+                                    </Viewbox>
+                                    <Rectangle Name="Dash" Width="8" Height="2" RadiusX="1" RadiusY="1" Fill="{DynamicResource OnAccentBrush}" HorizontalAlignment="Center"
+                                               VerticalAlignment="Center" Opacity="0">
+                                        <Rectangle.Transitions>
+                                            <Transitions>
+                                                <DoubleTransition Property="Opacity" Duration="0:0:0.12" />
+                                            </Transitions>
+                                        </Rectangle.Transitions>
+                                    </Rectangle>
+                                </Panel>
+                            </Border>
+                            <ContentPresenter Name="PART_ContentPresenter" Grid.Column="1" Content="{TemplateBinding Content}"
+                                              ContentTemplate="{TemplateBinding ContentTemplate}" Margin="10,0,0,0"
+                                              Foreground="{TemplateBinding Foreground}" VerticalAlignment="Center"
+                                              RecognizesAccessKey="True" />
+                        </Grid>
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover /template/ Border#Box">
+                <Setter Property="BorderBrush" Value="{DynamicResource TextIconBrush}" />
+                <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+                <Setter Property="BoxShadow" Value="0 0 0 3 #1FFFFFFF" />
+            </Style>
+            <Style Selector="^:pressed /template/ Border#Box">
+                <Setter Property="RenderTransform" Value="scale(0.92)" />
+            </Style>
+            <Style Selector="^:focus-visible /template/ Border#Box">
+                <Setter Property="BoxShadow" Value="0 0 0 3 #33FFFFFF" />
+            </Style>
+            <Style Selector="^:checked /template/ Border#Box">
+                <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+            </Style>
+            <Style Selector="^:checked /template/ Viewbox#Tick">
+                <Setter Property="Opacity" Value="1" />
+                <Setter Property="RenderTransform" Value="scale(1)" />
+            </Style>
+            <Style Selector="^:indeterminate /template/ Border#Box">
+                <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+            </Style>
+            <Style Selector="^:indeterminate /template/ Rectangle#Dash">
+                <Setter Property="Opacity" Value="1" />
+            </Style>
+            <Style Selector="^:checked:pointerover /template/ Border#Box">
+                <Setter Property="Background" Value="{DynamicResource AccentBrightBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource AccentBrightBrush}" />
+            </Style>
+            <Style Selector="^:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+                <Setter Property="Foreground" Value="{DynamicResource TextStrongBrush}" />
+            </Style>
+            <Style Selector="^:disabled">
+                <Setter Property="Opacity" Value="0.45" />
+            </Style>
+        </ControlTheme>
+        <ControlTheme x:Key="{x:Type ContextMenu}" TargetType="ContextMenu">
+            <Setter Property="Background" Value="{DynamicResource SurfaceMenuBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="0,5" />
+            <Setter Property="MinWidth" Value="160" />
+            <Setter Property="MaxWidth" Value="456" />
+            <Setter Property="HorizontalOffset" Value="-4" />
+            <Setter Property="WindowManagerAddShadowHint" Value="False" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}"
+                            MinWidth="{TemplateBinding MinWidth}"
+                            MaxWidth="{TemplateBinding MaxWidth}"
+                            HorizontalAlignment="Stretch">
+                        <ScrollViewer>
+                            <!-- IsSharedSizeScope keeps MenuItem's icon/header/gesture columns
+                                 aligned across items, same as Avalonia's own menu themes. -->
+                            <ItemsPresenter ItemsPanel="{TemplateBinding ItemsPanel}"
+                                            Grid.IsSharedSizeScope="True" />
+                        </ScrollViewer>
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </ControlTheme>
+
+  <!-- ===== SPainter building blocks. Panels use these instead of hand-built rows. ===== -->
+  <ControlTheme x:Key="{x:Type ctl:ParameterRow}" TargetType="ctl:ParameterRow">
+    <Setter Property="Margin" Value="0,3" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Grid ColumnDefinitions="96,*,56">
+          <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+            <TextBlock Text="{TemplateBinding Label}" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}" FontSize="12" />
+            <ctl:InfoTip Text="{TemplateBinding Tip}" IsVisible="{TemplateBinding Tip, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          </StackPanel>
+          <Slider Grid.Column="1" Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}" Margin="0,-6" VerticalAlignment="Center"
+                  TickFrequency="{TemplateBinding Step}" IsSnapToTickEnabled="{TemplateBinding IsInteger}"
+                  Value="{Binding Value, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
+          <TextBox Grid.Column="2" Classes="compact" Margin="6,0,0,0"
+                   Text="{Binding Value, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay, StringFormat={}{0:0.###}}" />
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </ControlTheme>
+  <!-- (i) icon, explanation in the tooltip. Warning = amber triangle. -->
+  <ControlTheme x:Key="{x:Type ctl:InfoTip}" TargetType="ctl:InfoTip">
+    <Setter Property="Width" Value="15" />
+    <Setter Property="Height" Value="15" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Help" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Background="Transparent">
+          <ctl:LucideIcon x:Name="PART_Icon" Path="avares://SPainter.App/Assets/icons/info.svg" CurrentColor="{DynamicResource TextMutedColor}" Width="14" Height="14" />
+        </Border>
+      </ControlTemplate>
+    </Setter>
+    <Style Selector="^:pointerover /template/ ctl|LucideIcon#PART_Icon">
+      <Setter Property="CurrentColor" Value="{DynamicResource TextIconColor}" />
+    </Style>
+    <Style Selector="^:warning /template/ ctl|LucideIcon#PART_Icon">
+      <Setter Property="Path" Value="avares://SPainter.App/Assets/icons/triangle-alert.svg" />
+      <Setter Property="CurrentColor" Value="{DynamicResource WarnColor}" />
+    </Style>
+  </ControlTheme>
+  <ControlTheme x:Key="{x:Type ctl:ColorField}" TargetType="ctl:ColorField">
+    <Setter Property="Margin" Value="0,3" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <StackPanel>
+          <Grid ColumnDefinitions="96,26,*">
+            <TextBlock Text="{TemplateBinding Label}" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}" FontSize="12" />
+            <Border x:Name="PART_Swatch" Grid.Column="1" Width="22" Height="22" CornerRadius="3" Background="{TemplateBinding SwatchBrush}"
+                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Cursor="Hand" ToolTip.Tip="Open color picker" />
+            <TextBox Grid.Column="2" Classes="compact" Margin="6,0,0,0"
+                     Text="{Binding Hex, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
+          </Grid>
+          <TextBlock Text="{TemplateBinding Error}" IsVisible="{TemplateBinding HasError}" Foreground="{DynamicResource StatusErrorBrush}"
+                     FontSize="11" TextWrapping="Wrap" Margin="96,2,0,0" />
+        </StackPanel>
+      </ControlTemplate>
+    </Setter>
+  </ControlTheme>
+  <ControlTheme x:Key="{x:Type ctl:SectionHeader}" TargetType="ctl:SectionHeader">
+    <Setter Property="Margin" Value="0,8,0,4" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <TextBlock x:Name="PART_Text" Text="{TemplateBinding ShownText}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+      </ControlTemplate>
+    </Setter>
+    <Style Selector="^:title">
+      <Setter Property="Margin" Value="0,0,0,6" />
+    </Style>
+    <Style Selector="^:title /template/ TextBlock#PART_Text">
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{DynamicResource TextStrongBrush}" />
+    </Style>
+  </ControlTheme>
+  <ControlTheme x:Key="{x:Type ctl:ListRow}" TargetType="ctl:ListRow">
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Grid ColumnDefinitions="Auto,*,Auto" MinHeight="26">
+          <CheckBox IsVisible="{TemplateBinding ShowToggle}" ToolTip.Tip="{TemplateBinding ToggleTip}" Margin="0,0,8,0"
+                    IsChecked="{Binding IsOn, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
+          <TextBlock Grid.Column="1" Text="{TemplateBinding Title}" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextBrush}" />
+          <TextBlock Grid.Column="2" Text="{TemplateBinding Detail}" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="8,0,0,0" />
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </ControlTheme>
+  <ControlTheme x:Key="{x:Type ctl:ChoiceField}" TargetType="ctl:ChoiceField">
+    <Setter Property="Margin" Value="0,3" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Grid ColumnDefinitions="96,*">
+          <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+            <TextBlock Text="{TemplateBinding Label}" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}" FontSize="12" />
+            <ctl:InfoTip Text="{TemplateBinding Tip}" IsVisible="{TemplateBinding Tip, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          </StackPanel>
+          <ctl:AccentComboBox Grid.Column="1" Size="Small" HorizontalAlignment="Stretch" ItemsSource="{TemplateBinding ItemsSource}"
+                              PlaceholderText="{TemplateBinding PlaceholderText}"
+                              SelectedItem="{Binding SelectedItem, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </ControlTheme>
+  <ControlTheme x:Key="{x:Type ctl:ToggleField}" TargetType="ctl:ToggleField">
+    <Setter Property="Margin" Value="0,3" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Grid ColumnDefinitions="96,*">
+          <TextBlock Text="{TemplateBinding Label}" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}" FontSize="12" />
+          <CheckBox Grid.Column="1" IsChecked="{Binding IsOn, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </ControlTheme>
+  <ControlTheme x:Key="{x:Type ctl:TextureField}" TargetType="ctl:TextureField">
+    <Setter Property="Margin" Value="0,3" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Grid ColumnDefinitions="96,*,Auto,Auto">
+          <TextBlock Text="{TemplateBinding Label}" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}" FontSize="12" />
+          <TextBlock Grid.Column="1" Text="{TemplateBinding FileName}" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" FontSize="12"
+                     ToolTip.Tip="{TemplateBinding Path}" />
+          <ctl:AccentButton x:Name="PART_Browse" Grid.Column="2" Size="Small" Icon="search" Margin="6,0,0,0" ToolTip.Tip="Choose image" />
+          <ctl:AccentButton x:Name="PART_Clear" Grid.Column="3" Size="Small" Icon="x" Margin="4,0,0,0" ToolTip.Tip="Remove image" />
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </ControlTheme>
+</ResourceDictionary>

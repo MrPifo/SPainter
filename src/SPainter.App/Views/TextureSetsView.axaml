@@ -1,0 +1,30 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:SPainter.App.ViewModels"
+             xmlns:ctl="using:SPainter.App.Controls"
+             x:Class="SPainter.App.Views.TextureSetsView"
+             x:DataType="vm:TextureSetsToolViewModel">
+  <ScrollViewer>
+    <StackPanel Margin="10,6">
+      <ctl:SectionHeader Kind="Title" Text="{Binding MeshName}" />
+      <ctl:SectionHeader Text="Texture Sets" />
+      <ListBox ItemsSource="{Binding Sets}" SelectedItem="{Binding Selected}" Background="Transparent">
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:TextureSetItemViewModel">
+            <ctl:ListRow Title="{Binding Name}" Detail="{Binding Detail}" />
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+      <ctl:ChoiceField Label="Resolution" ItemsSource="{x:Static vm:TextureSetsToolViewModel.Resolutions}" SelectedItem="{Binding Resolution}"
+                       ToolTip.Tip="Map size of the selected texture set" />
+      <ctl:SectionHeader Text="Parts" />
+      <ItemsControl ItemsSource="{Binding Parts}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:PartItemViewModel">
+            <ctl:ListRow ShowToggle="True" IsOn="{Binding Visible}" Title="{Binding Name}" ToggleTip="Show or hide this part" />
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

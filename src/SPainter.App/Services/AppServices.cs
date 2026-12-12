@@ -1,0 +1,415 @@
+using System.Collections.ObjectModel;
+using Microsoft.Extensions.Logging;
+using Serilog;
+using SPainter.Application;
+using SPainter.Application.Library;
+using SPainter.Core.Imaging;
+using SPainter.Core.Document;
+using SPainter.Core.Geometry;
+using SPainter.Engine;
+using SPainter.Gpu;
+using SPainter.Rendering;
+using ILogger = Microsoft.Extensions.Logging.ILogger;
+
+namespace SPainter.App.Services;
+
+/// <summary>Composition root: logging, session, GPU context. Created once at startup.</summary>
+public static class AppServices
+{
+    public static string DataDir { get; } = Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData), "SPainter");
+    public static ILoggerFactory Logging { get; private set; } = null!;
+    public static UiLogSink UiLog { get; } = new();
+    public static EditorSession Session { get; private set; } = null!;
+    public static string RecoveryFile => Path.Combine(DataDir, "autosave", "recovery.spt");
+    static string RunningMarker => Path.Combine(DataDir, "autosave", "running");
+    /// <summary>True when the last run did not end cleanly and left a recovery file.</summary>
+    public static bool CrashRecoveryAvailable { get; private set; }
+    public static event Action<EditorSession>? SessionReplaced;
+    static System.Threading.Timer? _autosave;
+    public static GpuContext? Gpu { get; private set; }
+    /// <summary>The live 3D viewport (camera, settings, offscreen render). Null until it has initialized.</summary>
+    public static Viewport.ViewportControl? Viewport
+    {
+        get => _viewport;
+        set { _viewport = value; if (value != null) GpuReady?.Invoke(); }
+    }
+    static Viewport.ViewportControl? _viewport;
+    /// <summary>The 2D UV view, once its tab has been shown.</summary>
+    public static Viewport.ViewportControl? UvView { get; set; }
+
+    /// <summary>Another part of the app (bake panel) asks both viewports to show a channel or bake map.</summary>
+    public static event Action<SPainter.Rendering.ViewMode>? ViewRequested;
+    public static void RequestView(SPainter.Rendering.ViewMode mode) => ViewRequested?.Invoke(mode);
+    /// <summary>A bake is running (the window locks, the views show the bake result).</summary>
+    public static bool IsBaking { get; private set; }
+    public static event Action<bool>? BakeActiveChanged;
+    public static event Action? BakeProgressChanged;
+    /// <summary>Raised when the viewport (and with it the GPU) is ready. GPU thumbnails wait for it.</summary>
+    public static event Action? GpuReady;
+    /// <summary>The brush and paint tool (shared by the brush panel and the viewport).</summary>
+    public static ViewModels.BrushToolViewModel Brush { get; } = new();
+    /// <summary>Library index behind the shelf (created after the library folders exist).</summary>
+    public static LibraryIndex Library { get; private set; } = null!;
+    public static EnvironmentCatalog Environments { get; private set; } = null!;
+
+    static ModelData? _previewMesh;
+    static bool _previewTried;
+
+    /// <summary>The shipped default mesh (Preview\PreviewBall.obj next to the exe). Loaded once; null = sphere.</summary>
+    static ModelData? LoadPreviewMesh()
+    {
+        if (_previewTried) return _previewMesh;
+        _previewTried = true;
+        var file = Path.Combine(AppContext.BaseDirectory, "Preview", "PreviewBall.obj");
+        try
+        {
+            if (File.Exists(file)) _previewMesh = new ModelData { SourcePath = "", Parts = SPainter.IO.Mesh.MeshImporter.Load(file).Parts };
+        }
+        catch (Exception e) { Log<EditorSession>().LogWarning(e, "Preview mesh not loaded, using the sphere"); }
+        return _previewMesh;
+    }
+
+    public static void Init()
+    {
+        var logDir = Path.Combine(DataDir, "logs");
+        Directory.CreateDirectory(logDir);
+        var serilog = new LoggerConfiguration()
+            .MinimumLevel.Debug()
+            .WriteTo.File(Path.Combine(logDir, "spainter-.log"), rollingInterval: RollingInterval.Day, retainedFileCountLimit: 10)
+            .CreateLogger();
+        Logging = LoggerFactory.Create(b => b.SetMinimumLevel(LogLevel.Debug).AddSerilog(serilog, dispose: true).AddProvider(UiLog));
+        Directory.CreateDirectory(Path.GetDirectoryName(RecoveryFile)!);
+        CrashRecoveryAvailable = File.Exists(RunningMarker) && File.Exists(RecoveryFile);
+        File.WriteAllText(RunningMarker, Environment.ProcessId.ToString());
+        ModelData.DefaultProvider = LoadPreviewMesh;
+        Session = EditorSession.CreateDefault(Log<EditorSession>());
+        Session.Post = a => Avalonia.Threading.Dispatcher.UIThread.Post(a);
+        WirePaint();
+        WireRecent();
+        // Autosave: a recovery copy every 2 minutes while there are unsaved changes (on the UI thread, document owner).
+        _autosave = new System.Threading.Timer(_ => Avalonia.Threading.Dispatcher.UIThread.Post(Autosave), null, TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(2));
+        LibraryPaths.EnsureCreated();
+        Environments = new EnvironmentCatalog(LibraryPaths.BuiltInHdri, LibraryPaths.Hdri);
+        Library = new LibraryIndex();
+        Log<EnvironmentCatalog>().LogInformation("Environments: {Names} (shipped {BuiltIn}, user {User})",
+            string.Join(", ", Environments.Entries.Select(e => e.Name)), LibraryPaths.BuiltInHdri, LibraryPaths.Hdri);
+    }
+
+    public static ILogger Log<T>() => Logging.CreateLogger<T>();
+
+    /// <summary>Switches to another project (new or opened). Views rebuild from the new session.</summary>
+    public static void ReplaceSession(EditorSession session)
+    {
+        session.Post = a => Avalonia.Threading.Dispatcher.UIThread.Post(a);
+        var old = Session;
+        Session = session;
+        Gpu?.Engine.ResetPaint();
+        Gpu?.ResetBake();
+        WirePaint();
+        WireRecent();
+        SessionReplaced?.Invoke(session);
+        old.Dispose();
+    }
+
+    /// <summary>Opened and saved projects go to File > Open Recent (also when MCP opens or saves). Not the recovery copy.</summary>
+    static void WireRecent()
+    {
+        var s = Session;
+        void Add() { if (s.FilePath is { } f && !string.Equals(Path.GetFullPath(f), Path.GetFullPath(RecoveryFile), StringComparison.OrdinalIgnoreCase)) AppState.AddRecent(f); }
+        Add();
+        s.FileStateChanged += () => Avalonia.Threading.Dispatcher.UIThread.Post(Add);
+    }
+
+    /// <summary>Connects the session (document, file) with the GPU paint store: loading feeds it, saving reads it back.</summary>
+    static void WirePaint()
+    {
+        var session = Session;
+        session.PaintProvider = () => Gpu == null ? session.LoadedPaint.Values
+            : Gpu.Engine.ExportPaint(session.Project.Descendants().Select(n => n.Id)).Select(b => new SPainter.IO.ProjectFiles.PaintData(b.Target.Value, b.Size, b.IsMask, b.Textures))
+                .Concat(session.LoadedPaint.Values.Where(p => !Gpu.Engine.HasPaint(new SPainter.Core.Document.EntityId(p.Target)))).ToList();
+        session.SelectionChanged += () => Brush.UpdateTarget(session.PaintTarget);
+        Brush.UpdateTarget(session.PaintTarget);
+        if (Gpu != null) Gpu.Engine.PaintSource = PaintSource;
+    }
+
+    internal static SPainter.Engine.PaintBlob? PaintSource(SPainter.Core.Document.EntityId id) =>
+        Session.LoadedPaint.TryGetValue(id.Value, out var p) ? new SPainter.Engine.PaintBlob(id, p.Size, p.IsMask, p.Textures) : null;
+
+    static void Autosave()
+    {
+        if (!Session.IsDirty) return;
+        try { Session.SaveRecoveryCopy(RecoveryFile); Log<EditorSession>().LogInformation("Recovery copy written"); }
+        catch (Exception e) { Log<EditorSession>().LogWarning(e, "Autosave failed"); }
+    }
+
+    /// <summary>Clean exit: no recovery needed next time.</summary>
+    static void ClearRecovery()
+    {
+        try { File.Delete(RunningMarker); File.Delete(RecoveryFile); } catch (IOException) { }
+    }
+
+    /// <summary>Creates the GPU context on first use, on the compositor's adapter.</summary>
+    public static GpuContext EnsureGpu(byte[]? compositorLuid)
+    {
+        if (Gpu != null) return Gpu;
+#if DEBUG
+        const bool debug = true;
+#else
+        const bool debug = false;
+#endif
+        var env = Environments.Find(System.Environment.GetEnvironmentVariable("SPAINTER_ENV") ?? ViewportPrefs.Current.Environment ?? "") ?? Environments.Entries[0];
+        Gpu = new GpuContext(compositorLuid, debug && System.Environment.GetEnvironmentVariable("SPAINTER_GPU_DEBUG") == "1", Logging, env);
+        Gpu.Engine.PaintSource = PaintSource;
+        Gpu.BakeActiveChanged += active => { IsBaking = active; BakeActiveChanged?.Invoke(active); };
+        Gpu.BakeProgressChanged += () => BakeProgressChanged?.Invoke();
+        Gpu.Engine.ImageLoader = path =>
+        {
+            if (!File.Exists(path)) return null;
+            var img = SPainter.IO.Images.ImageFile.LoadRgba(path);
+            return (img.Width, img.Height, img.Pixels);
+        };
+        return Gpu;
+    }
+
+    public static void Shutdown()
+    {
+        try { McpService.StopAsync().Wait(TimeSpan.FromSeconds(2)); } catch (Exception) { }
+        _autosave?.Dispose();
+        ClearRecovery();
+        Gpu?.Dispose();
+        Environments.Dispose();
+        Logging.Dispose();
+    }
+}
+
+/// <summary>Device, shaders, shared resources (environment, default mesh). One per process.</summary>
+public sealed class GpuContext : IDisposable
+{
+    public GpuDevice Device { get; }
+    public ShaderLibrary Shaders { get; }
+    public SharedTextureBridge Bridge { get; }
+    public MaterialEngine Engine { get; }
+    public EnvironmentLight Environment { get; private set; }
+    readonly IDisposable? _sourceOwner;
+    readonly ILoggerFactory _logs;
+    public event Action? ResourcesChanged;
+
+    public GpuContext(byte[]? luid, bool debug, ILoggerFactory logs, EnvironmentEntry environment)
+    {
+        _logs = logs;
+        Device = new GpuDevice(luid, debug, logs.CreateLogger<GpuDevice>());
+        var dir = DirectoryShaderSource.FindRepoShaders();
+        IShaderSource source = dir != null ? new DirectoryShaderSource(dir) : new EmbeddedShaderSource(typeof(ViewportRenderer).Assembly);
+        _sourceOwner = source as IDisposable;
+        Shaders = new ShaderLibrary(source, logs.CreateLogger<ShaderLibrary>());
+        Shaders.Reloaded += _ => ResourcesChanged?.Invoke();
+        logs.CreateLogger<GpuContext>().LogInformation("Shaders from {Source}", dir ?? "embedded resources");
+        Bridge = new SharedTextureBridge(Device);
+        Engine = new MaterialEngine(Device, Shaders, logs.CreateLogger<MaterialEngine>());
+        var img = Decode(environment);
+        Environment = new EnvironmentLight(Device, Shaders, environment.Name, img.Pixels, img.Width, img.Height);
+    }
+
+    public string EnvironmentName => Environment.Name;
+    string? _lastEngineError;
+    string _highPolyPath = "";
+    SPainter.Core.Geometry.ModelData? _highPolyModel;
+    Task? _highPolyLoad;
+    BakeValues? _bakeApplied;
+    bool _bakeRequested, _pumping;
+
+    /// <summary>The bake settings the maps were (or are being) baked with. Null until the project's first sync.</summary>
+    public BakeValues? AppliedBake => _bakeApplied;
+    /// <summary>A bake is waiting for the high poly or running.</summary>
+    public bool BakeBusy => _bakeRequested || Engine.IsBaking || _highPolyLoad is { IsCompleted: false };
+    /// <summary>Raised when a bake starts (true) and ends (false). The UI locks and shows the result while it runs.</summary>
+    public event Action<bool>? BakeActiveChanged;
+    /// <summary>Raised after every bake step.</summary>
+    public event Action? BakeProgressChanged;
+
+    /// <summary>Forgets what was baked (another project was opened). The next sync takes the new project's settings.</summary>
+    public void ResetBake() { _bakeApplied = null; _bakeRequested = false; }
+
+    /// <summary>True when the project's bake settings differ from the ones the maps were baked with, or a bake was cancelled.</summary>
+    public bool BakeOutdated(Project project) =>
+        (_bakeApplied != null && project.Bake.Values != _bakeApplied) || Engine.HasIncompleteBake(project.ActiveSets);
+
+    /// <summary>Starts a bake with the project's current settings. Nothing bakes unless this is called (or the maps do not exist yet).</summary>
+    public void StartBake(Project project)
+    {
+        Apply(project.Bake.Values);
+        _bakeRequested = true;
+        ResourcesChanged?.Invoke();
+    }
+
+    void Apply(BakeValues v)
+    {
+        _bakeApplied = v;
+        var eb = Engine.Bake;
+        eb.AoSamples = v.AoSamples; eb.AoDistance = v.AoDistance; eb.AoBias = v.AoBias; eb.AoUniform = v.AoUniform; eb.IgnoreBackfaces = v.IgnoreBackfaces;
+        eb.CurvatureRadius = v.CurvatureRadius; eb.CurvatureGain = v.CurvatureGain; eb.Smooth = v.Smooth;
+    }
+
+    /// <summary>Settings of the document to the engine, only when a bake starts. The high poly loads in the background; the bake waits for it.</summary>
+    void SyncBake(Project project)
+    {
+        if (_bakeApplied == null) Apply(project.Bake.Values);
+        var b = _bakeApplied!;
+        if (b.HighPoly != _highPolyPath)
+        {
+            _highPolyPath = b.HighPoly;
+            _highPolyModel = null;
+            if (b.HighPoly.Length > 0 && File.Exists(b.HighPoly))
+            {
+                var path = b.HighPoly;
+                var log = _logs.CreateLogger<GpuContext>();
+                _highPolyLoad = Task.Run(() => SPainter.IO.Mesh.MeshImporter.Load(path)).ContinueWith(t => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    if (path != _highPolyPath) return;
+                    if (t.IsFaulted) { log.LogError(t.Exception, "High poly could not be loaded: {Path}", path); AppServices.Session.ReportStatus($"High poly could not be loaded: {t.Exception?.InnerException?.Message}"); return; }
+                    _highPolyModel = t.Result;
+                    ResourcesChanged?.Invoke();
+                }));
+            }
+        }
+        Engine.HighPoly = _highPolyModel == null ? null : new HighPolyBake(_highPolyModel, b.Front, b.Rear, b.AoSamples, b.AoDistance);
+        var pending = HighPolyPending();
+        Engine.HoldBake = pending;
+        if (_bakeRequested && !pending) { _bakeRequested = false; Engine.Rebake(); }
+    }
+
+    /// <summary>Runs the queued bake one step per UI tick (below input and paint priority), so the app stays responsive and shows the progress.</summary>
+    void EnsurePump()
+    {
+        if (_pumping) return;
+        _pumping = true;
+        BakeActiveChanged?.Invoke(true);
+        Avalonia.Threading.Dispatcher.UIThread.Post(PumpTick, Avalonia.Threading.DispatcherPriority.Background);
+    }
+
+    void PumpTick()
+    {
+        var more = false;
+        try { more = Engine.PumpBake(); }
+        catch (Exception e) { _logs.CreateLogger<GpuContext>().LogError(e, "Bake step failed"); Engine.CancelBake(); }
+        BakeProgressChanged?.Invoke();
+        ResourcesChanged?.Invoke(); // the viewport shows the maps filling up
+        if (more) { Avalonia.Threading.Dispatcher.UIThread.Post(PumpTick, Avalonia.Threading.DispatcherPriority.Background); return; }
+        _pumping = false;
+        BakeActiveChanged?.Invoke(false);
+        ResourcesChanged?.Invoke();
+    }
+
+    /// <summary>Stops the running bake. The maps stay partly filled; the project shows the "bake needed" hint.</summary>
+    public void CancelBake() { _bakeRequested = false; Engine.CancelBake(); }
+
+    bool HighPolyPending() => _bakeApplied is { HighPoly.Length: > 0 } b && File.Exists(b.HighPoly) && (_highPolyPath != b.HighPoly || _highPolyModel == null);
+
+    /// <summary>Brings the GPU model and all texture set maps up to date and lists what the viewport draws.</summary>
+    public IReadOnlyList<DrawItem> BuildDraws(Project project)
+    {
+        Engine.SetModel(project.Mesh.Model);
+        SyncBake(project);
+        Engine.Retain(project.TextureSets);
+        var maps = new Dictionary<string, MaterialMaps>(StringComparer.OrdinalIgnoreCase);
+        foreach (var set in project.ActiveSets)
+        {
+            try { maps[set.Name] = Engine.Update(set)?.Maps ?? MaterialMaps.Empty; }
+            catch (Exception e)
+            {
+                // A shader error must not stop the viewport: show constant material until it is fixed (hot reload).
+                if (_lastEngineError != e.Message) _logs.CreateLogger<GpuContext>().LogError(e, "Material engine failed for {Set}", set.Name);
+                _lastEngineError = e.Message;
+                maps[set.Name] = MaterialMaps.Empty;
+            }
+        }
+        if (Engine.IsBaking) EnsurePump();
+        var draws = new List<DrawItem>();
+        var model = Engine.Model!;
+        foreach (var part in model.Parts)
+        {
+            var node = project.Mesh.Parts.FirstOrDefault(p => p.Name == part.Source.Name);
+            if (node is { Visible: false }) continue;
+            foreach (var sub in part.Source.SubmeshesOrAll)
+                draws.Add(new DrawItem(part, sub, maps.GetValueOrDefault(sub.Material, MaterialMaps.Empty)));
+        }
+        return draws;
+    }
+
+    /// <summary>Shadow data for the viewport (ground texture and TLAS). Null when off or on error.</summary>
+    public GroundInfo? Ground(ViewportSettings settings)
+    {
+        if (!settings.SunEnabled && !settings.ShadowCatcher) return null;
+        try { return Engine.Ground(settings.ToSun, settings.SunSoftness); }
+        catch (Exception e)
+        {
+            if (_lastEngineError != e.Message) _logs.CreateLogger<GpuContext>().LogError(e, "Ground shadow failed");
+            _lastEngineError = e.Message;
+            return null;
+        }
+    }
+
+    /// <summary>Switches the IBL. HDR files are decoded off the UI thread; the GPU work runs on the caller (UI) thread.</summary>
+    public async Task SetEnvironmentAsync(EnvironmentEntry entry)
+    {
+        if (entry.Name == Environment.Name) return;
+        var log = _logs.CreateLogger<GpuContext>();
+        ImageRgba32F img;
+        try
+        {
+            img = await Task.Run(() => Decode(entry));
+        }
+        catch (Exception e)
+        {
+            log.LogError(e, "HDRI {Path} could not be loaded", entry.Path);
+            return;
+        }
+        var old = Environment;
+        Environment = new EnvironmentLight(Device, Shaders, entry.Name, img.Pixels, img.Width, img.Height);
+        Device.Queue.Flush();
+        old.Dispose();
+        log.LogInformation("Environment {Name} ({W}x{H})", entry.Name, img.Width, img.Height);
+        ResourcesChanged?.Invoke();
+    }
+
+    /// <summary>Equirect width used for IBL. The source cube is 512, so more detail is not visible.</summary>
+    const int MaxEquirectWidth = 2048;
+
+    static ImageRgba32F Decode(EnvironmentEntry entry) => entry.Path is { } path
+        ? RadianceHdr.Load(path, MaxEquirectWidth)
+        : new ImageRgba32F(1024, 512, EnvironmentPresets.Create(entry.Name));
+
+    public void Dispose()
+    {
+        Device.Queue.Flush();
+        Environment.Dispose(); Engine.Dispose(); Bridge.Dispose();
+        _sourceOwner?.Dispose();
+        Device.Dispose();
+    }
+}
+
+/// <summary>Keeps the last log entries for the in-app Log panel.</summary>
+public sealed class UiLogSink : ILoggerProvider
+{
+    public ObservableCollection<string> Entries { get; } = [];
+    public ILogger CreateLogger(string categoryName) => new Logger(this, categoryName.Split('.').Last());
+    public void Dispose() { }
+
+    void Add(string line) => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+    {
+        Entries.Insert(0, line);
+        while (Entries.Count > 500) Entries.RemoveAt(Entries.Count - 1);
+    });
+
+    sealed class Logger(UiLogSink sink, string category) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Information;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (!IsEnabled(logLevel)) return;
+            var lvl = logLevel switch { LogLevel.Warning => "WRN", LogLevel.Error => "ERR", LogLevel.Critical => "CRT", _ => "INF" };
+            sink.Add($"{DateTime.Now:HH:mm:ss} {lvl} {category}: {formatter(state, exception)}{(exception != null ? " — " + exception.Message : "")}");
+        }
+    }
+}

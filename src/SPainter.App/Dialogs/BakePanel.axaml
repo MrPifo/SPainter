@@ -1,0 +1,53 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctl="using:SPainter.App.Controls"
+        x:Class="SPainter.App.Dialogs.BakePanel"
+        Title="Bake Options" Width="440" Height="700" MinHeight="420" WindowStartupLocation="CenterOwner"
+        RequestedThemeVariant="Dark" Background="{DynamicResource SurfaceDialogBrush}" Icon="/Assets/SPainter.png">
+  <Grid RowDefinitions="*,Auto" Margin="16">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+      <StackPanel Spacing="6" Margin="0,0,10,0">
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <ctl:SectionHeader Kind="Title" Text="Bake Options" />
+          <ctl:InfoTip Text="Normal, height, AO, bent normal, curvature, thickness and ID for every texture set. Without a high poly, the maps come from the low poly itself. The sky is neutral." />
+        </StackPanel>
+
+        <ctl:SectionHeader Text="Preview" />
+        <WrapPanel x:Name="PreviewButtons" />
+
+        <ctl:SectionHeader Text="High Poly" />
+        <Grid ColumnDefinitions="96,*,Auto,Auto">
+          <TextBlock Text="Mesh" VerticalAlignment="Center" />
+          <TextBox x:Name="HighPolyBox" Grid.Column="1" Classes="compact" Watermark="FBX, OBJ, glTF" />
+          <ctl:AccentButton Grid.Column="2" Size="Small" Icon="search" Click="OnBrowse" Margin="6,0,0,0" ToolTip.Tip="Choose mesh" />
+          <ctl:AccentButton Grid.Column="3" Size="Small" Icon="x" Click="OnClear" Margin="4,0,0,0" ToolTip.Tip="No high poly" />
+        </Grid>
+        <ctl:ParameterRow x:Name="FrontRow" Label="Front (%)" Minimum="0" Maximum="10" Tip="How far outside the low poly the high poly may reach, in % of the model size." />
+        <ctl:ParameterRow x:Name="RearRow" Label="Rear (%)" Minimum="0" Maximum="10" Tip="How far inside the low poly the high poly may reach." />
+
+        <ctl:SectionHeader Text="Ambient Occlusion" />
+        <ctl:ChoiceField x:Name="RaysBox" Label="Rays" Tip="Rays per texel. More rays give smoother AO, bent normal and thickness, but take longer." />
+        <ctl:ParameterRow x:Name="DistanceRow" Label="Range (%)" Minimum="1" Maximum="100" Tip="How far AO looks for occluders, in % of the model size." />
+        <ctl:ParameterRow x:Name="BiasRow" Label="Bias (%)" Minimum="0.001" Maximum="1" Tip="Start offset of the rays. Raise it if flat faces show noise." />
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <ctl:AccentButton x:Name="UniformToggle" Size="Small" IsToggle="True" Content="Uniform Rays" />
+          <ctl:AccentButton x:Name="BackfaceToggle" Size="Small" IsToggle="True" Content="Ignore Back Faces" />
+          <ctl:InfoTip Title="Rays" Text="Uniform: evenly spread rays, weighted by angle afterwards. Ignore Back Faces: rays pass through back faces, for open or thin geometry." />
+        </StackPanel>
+
+        <ctl:SectionHeader Text="Curvature" />
+        <ctl:ParameterRow x:Name="CurvRadiusRow" Label="Radius (%)" Minimum="0.1" Maximum="20" Tip="Size of the edges that are detected, in % of the model size." />
+        <ctl:ParameterRow x:Name="CurvGainRow" Label="Contrast" Minimum="0" Maximum="12" Tip="0 = automatic." />
+
+        <ctl:SectionHeader Text="Quality" />
+        <ctl:ParameterRow x:Name="SmoothRow" Label="Denoise" Minimum="0" Maximum="4" IsInteger="True" Tip="Blur passes over AO, curvature and thickness. They stop at UV island borders. 0 = off." />
+      </StackPanel>
+    </ScrollViewer>
+    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8" Margin="0,10,0,0">
+      <ctl:AccentButton Icon="refresh-cw" Content="Bake" IsFilled="True" Accent="{DynamicResource AccentColor}" Click="OnBake" />
+      <ctl:AccentButton Content="Close" Click="OnClose" />
+      <ctl:InfoTip x:Name="OutdatedHint" Kind="Warning" IsVisible="False" Title="Rebake needed"
+                   Text="These settings differ from the ones the maps were baked with." />
+    </StackPanel>
+  </Grid>
+</Window>

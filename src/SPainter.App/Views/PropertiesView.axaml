@@ -1,0 +1,55 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:SPainter.App.ViewModels"
+             xmlns:ctl="using:SPainter.App.Controls"
+             x:Class="SPainter.App.Views.PropertiesView"
+             x:DataType="vm:PropertiesToolViewModel">
+  <UserControl.DataTemplates>
+    <DataTemplate DataType="vm:SectionViewModel">
+      <ctl:SectionHeader Kind="{Binding Kind}" Text="{Binding Title}" />
+    </DataTemplate>
+    <DataTemplate DataType="vm:NumberViewModel">
+      <ctl:ParameterRow Label="{Binding Label}" Minimum="{Binding Min}" Maximum="{Binding Max}" Value="{Binding Value}" ToolTip.Tip="{Binding Description}" />
+    </DataTemplate>
+    <DataTemplate DataType="vm:ColorViewModel">
+      <ctl:ColorField Label="{Binding Label}" Color="{Binding Swatch}" Hex="{Binding Hex}" Error="{Binding Error}" ToolTip.Tip="{Binding Description}" />
+    </DataTemplate>
+    <DataTemplate DataType="vm:ToggleViewModel">
+      <ctl:ToggleField Label="{Binding Label}" IsOn="{Binding IsOn}" ToolTip.Tip="{Binding Description}" />
+    </DataTemplate>
+    <DataTemplate DataType="vm:TextureViewModel">
+      <ctl:TextureField Label="{Binding Label}" Path="{Binding Path}" ToolTip.Tip="{Binding Description}" />
+    </DataTemplate>
+    <DataTemplate DataType="vm:ChoiceViewModel">
+      <ctl:ChoiceField Label="{Binding Label}" ItemsSource="{Binding Options}" SelectedItem="{Binding Selected}" ToolTip.Tip="{Binding Description}" />
+    </DataTemplate>
+    <DataTemplate DataType="vm:ToggleGroupViewModel">
+      <ItemsControl ItemsSource="{Binding Toggles}" Margin="0,3">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate><WrapPanel ItemSpacing="4" LineSpacing="4" /></ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:ToggleViewModel">
+            <ctl:AccentButton Size="Small" IsToggle="True" IsChecked="{Binding IsOn}" Content="{Binding Label}" ToolTip.Tip="{Binding Description}" />
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </DataTemplate>
+    <DataTemplate DataType="vm:MaskHeaderViewModel">
+      <Grid ColumnDefinitions="*,Auto" Margin="0,10,0,2">
+        <ctl:ListRow ShowToggle="True" IsOn="{Binding IsOn}" Title="{Binding Title}" Detail="{Binding Detail}" ToggleTip="Effect on/off" />
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" Margin="6,0,0,0">
+          <ctl:AccentButton Size="Small" Icon="pencil" Command="{Binding SelectCommand}" IsVisible="{Binding IsPaintable}" ToolTip.Tip="Paint into this mask" />
+          <ctl:AccentButton Size="Small" Icon="trash" Accent="{DynamicResource DangerColor}" Command="{Binding RemoveCommand}" ToolTip.Tip="Remove effect" />
+        </StackPanel>
+      </Grid>
+    </DataTemplate>
+    <DataTemplate DataType="vm:AddMaskViewModel">
+      <ctl:ChoiceField Label="Add Effect" ItemsSource="{Binding Options}" SelectedItem="{Binding Selected}" PlaceholderText="Choose generator or filter"
+                       ToolTip.Tip="Adds a mask generator or filter on top of the mask stack" Margin="0,10,0,6" />
+    </DataTemplate>
+  </UserControl.DataTemplates>
+  <ScrollViewer>
+    <ItemsControl ItemsSource="{Binding Rows}" Margin="10,6" />
+  </ScrollViewer>
+</UserControl>
