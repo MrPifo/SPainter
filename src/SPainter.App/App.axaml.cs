@@ -15,7 +15,9 @@ public partial class App : Avalonia.Application
     public override void Initialize()
     {
         AvaloniaXamlLoader.Load(this);
+        ConfigResources.Apply(this);
         AccentTheme.Apply(null);
+        FocusRelease.Install();
         // Flyouts and menus play the shared open animation (the ComboBox list and tooltips animate themselves).
         Popup.IsOpenProperty.Changed.AddClassHandler<Popup>((popup, e) =>
         {

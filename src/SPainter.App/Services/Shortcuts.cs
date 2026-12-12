@@ -1,32 +1,37 @@
+using SPainter.Core.Config;
 using System.Text.Json;
 using Avalonia.Input;
 
 namespace SPainter.App.Services;
 
+/// <summary>A part of the app that runs shortcuts. It says which ids it owns; keys and editing stay in <see cref="Shortcuts"/>.</summary>
+public interface IShortcutHandler
+{
+    IReadOnlyList<string> ShortcutIds { get; }
+    void RunShortcut(string id);
+}
+
 /// <summary>
-/// Keyboard shortcuts as data (plan: shortcuts are JSON). Defaults here; user changes in
-/// %LOCALAPPDATA%\SPainter\shortcuts.json. Window commands and viewport tools both read this table.
+/// The app's shortcut table. Default keys in config/shortcuts.toml, user changes (Settings > Shortcuts) in
+/// %LOCALAPPDATA%\SPainter\shortcuts.json. Menus, tooltips and handlers all read it.
 /// </summary>
 public static class Shortcuts
 {
-    public sealed record Action(string Id, string Label, string Default);
+    public sealed record Shortcut(string Id, string Category, string Label, string Default);
 
-    public static IReadOnlyList<Action> All { get; } =
+    public static IReadOnlyList<Shortcut> All { get; } =
     [
-        new("project.new", "New Project", "Ctrl+N"), new("project.open", "Open Project", "Ctrl+O"),
-        new("project.save", "Save", "Ctrl+S"), new("project.saveAs", "Save As", "Ctrl+Shift+S"),
-        new("mesh.import", "Import Mesh", "Ctrl+I"), new("mesh.bake", "Bake Mesh Maps", "Ctrl+Shift+B"),
-        new("export.dialog", "Export Textures", "Ctrl+E"), new("export.quick", "Quick Export", "Ctrl+Shift+E"),
-        new("edit.undo", "Undo", "Ctrl+Z"), new("edit.redo", "Redo", "Ctrl+Y"),
-        new("tool.navigate", "Tool: Navigate", "N"), new("tool.paint", "Tool: Paint", "B"), new("tool.erase", "Tool: Erase", "E"),
-        new("tool.fill", "Tool: Polygon Fill", "G"), new("tool.picker", "Tool: Color Picker", "I"),
-        new("brush.smaller", "Brush Smaller", "OemOpenBrackets"), new("brush.bigger", "Brush Bigger", "OemCloseBrackets"),
-        new("view.frame", "Frame Model", "F"),
+        Entry("project.new", "File", "New Project"), Entry("project.open", "File", "Open Project"),
+        Entry("project.save", "File", "Save"), Entry("project.saveAs", "File", "Save As"),
+        Entry("edit.undo", "Edit", "Undo"), Entry("edit.redo", "Edit", "Redo"),
+        Entry("mesh.bake", "Bake", "Quick Bake"),
+        Entry("view.frame", "Viewport", "Frame Model"),
     ];
 
+    static Shortcut Entry(string id, string category, string label) => new(id, category, label, AppConfig.Shortcuts.Keys[id]);
     static Dictionary<string, string>? _overrides;
     static string File_ => Path.Combine(AppServices.DataDir, "shortcuts.json");
-    public static event System.Action? Changed;
+    public static event Action? Changed;
 
     static Dictionary<string, string> Overrides
     {
@@ -41,13 +46,28 @@ public static class Shortcuts
 
     public static string GestureText(string id) => Overrides.TryGetValue(id, out var g) ? g : All.First(a => a.Id == id).Default;
 
+    /// <summary>A stored gesture as people write it ("Ctrl+,"), or "Not set".</summary>
+    public static string Display(string gesture)
+    {
+        if (gesture.Length == 0) return "Not set";
+        KeyGesture g;
+        try { g = KeyGesture.Parse(gesture); } catch (Exception) { return gesture; }
+        var key = g.Key switch
+        {
+            Key.OemComma => ",", Key.OemPeriod => ".", Key.OemOpenBrackets => "[", Key.OemCloseBrackets => "]", Key.OemPlus => "+", Key.OemMinus => "-",
+            >= Key.D0 and <= Key.D9 => (g.Key - Key.D0).ToString(), _ => g.Key.ToString(),
+        };
+        var held = new[] { (KeyModifiers.Control, "Ctrl+"), (KeyModifiers.Shift, "Shift+"), (KeyModifiers.Alt, "Alt+"), (KeyModifiers.Meta, "Win+") };
+        return string.Concat(held.Where(m => g.KeyModifiers.HasFlag(m.Item1)).Select(m => m.Item2)) + key;
+    }
+
     public static KeyGesture? Gesture(string id)
     {
         try { var t = GestureText(id); return t.Length == 0 ? null : KeyGesture.Parse(t); } catch (Exception) { return null; }
     }
 
-    /// <summary>True when the key event matches the action's shortcut.</summary>
-    public static bool Matches(string id, KeyEventArgs e) => Gesture(id) is { } g && g.Matches(e);
+    /// <summary>The handler's shortcut that matches the key event, or null.</summary>
+    public static string? Find(IShortcutHandler handler, KeyEventArgs e) => handler.ShortcutIds.FirstOrDefault(id => Gesture(id) is { } g && g.Matches(e));
 
     public static void Save(IReadOnlyDictionary<string, string> gestures)
     {

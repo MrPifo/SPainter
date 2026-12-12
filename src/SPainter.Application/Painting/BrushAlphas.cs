@@ -1,3 +1,4 @@
+using SPainter.Core.Config;
 using SPainter.Application.Library;
 using SPainter.IO.Images;
 
@@ -6,7 +7,7 @@ namespace SPainter.Application.Painting;
 /// <summary>Brush alphas (stamp shapes): procedural built-ins plus gray images from the Alphas library folder.</summary>
 public static class BrushAlphas
 {
-    public const int Size = 256;
+    public static int Size { get; } = AppConfig.Limits.Images.BrushAlphaSize;
 
     public static IReadOnlyList<string> Names()
     {

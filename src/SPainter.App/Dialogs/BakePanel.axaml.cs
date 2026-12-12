@@ -1,3 +1,4 @@
+using SPainter.Core.Config;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
@@ -19,13 +20,13 @@ public partial class BakePanel : Window
 {
     static BakePanel? _open;
     static readonly int[] Rays = [8, 16, 32, 64, 128, 256, 512, 1024];
-    readonly DispatcherTimer _hint = new() { Interval = TimeSpan.FromMilliseconds(400) };
+    readonly DispatcherTimer _hint = new() { Interval = TimeSpan.FromMilliseconds(AppConfig.Behavior.Bake.HintDelayMs) };
 
     /// <summary>The maps worth looking at after a bake, in the order of the preview buttons.</summary>
     static readonly (ViewMode Mode, string Label)[] Previews =
     [
         (ViewMode.Material, "Material"), (ViewMode.AmbientOcclusion, "AO"), (ViewMode.BentNormal, "Bent Normal"), (ViewMode.Curvature, "Curvature"),
-        (ViewMode.Thickness, "Thickness"), (ViewMode.Normal, "Normal"), (ViewMode.WorldNormal, "World Normal"), (ViewMode.Id, "ID"),
+        (ViewMode.Thickness, "Thickness"), (ViewMode.BakedNormal, "Normal"), (ViewMode.BakedHeight, "Height"), (ViewMode.WorldNormal, "World Normal"), (ViewMode.Id, "ID"),
     ];
 
     public BakePanel()
@@ -42,6 +43,7 @@ public partial class BakePanel : Window
         Opened += (_, _) => _hint.Start();
         Closing += (_, _) => Commit();
         Closed += (_, _) => { _hint.Stop(); _open = null; };
+        KeyDown += (_, e) => { if (Shortcuts.Gesture("mesh.bake") is { } g && g.Matches(e)) { OnBake(this, e); e.Handled = true; } };
     }
 
     /// <summary>Shows the panel (one instance) and loads the project's bake settings into it.</summary>

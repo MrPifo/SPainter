@@ -17,8 +17,8 @@
                                     BorderThickness="{TemplateBinding BorderThickness}" MinWidth="{DynamicResource ComboBoxThemeMinWidth}" CornerRadius="{TemplateBinding CornerRadius}">
                                 <Border.Transitions>
                                     <Transitions>
-                                        <BrushTransition Property="Background" Duration="0:0:0.14" />
-                                        <BrushTransition Property="BorderBrush" Duration="0:0:0.14" />
+                                        <BrushTransition Property="Background" Duration="{DynamicResource MotionHoverMs}" />
+                                        <BrushTransition Property="BorderBrush" Duration="{DynamicResource MotionHoverMs}" />
                                     </Transitions>
                                 </Border.Transitions>
                             </Border>
@@ -51,7 +51,7 @@
                             </TextBox>
                             <Border Name="DropDownOverlay" Grid.Column="1" Background="Transparent" Margin="-4,4,4,4" Width="30" IsVisible="False" HorizontalAlignment="Right" />
                             <ui:FAFontIcon Name="DropDownGlyph" Foreground="{DynamicResource ComboBoxDropDownGlyphForeground}" MinHeight="{DynamicResource ComboBoxMinHeight}" Grid.Row="1"
-                                           Grid.Column="1" IsHitTestVisible="False" Margin="0 0 14 0" FontFamily="{DynamicResource SymbolThemeFontFamily}" FontSize="12" Glyph="&#xE70D;"
+                                           Grid.Column="1" IsHitTestVisible="False" Margin="0 0 14 0" FontFamily="{DynamicResource SymbolThemeFontFamily}" FontSize="{DynamicResource FontBody}" Glyph="&#xE70D;"
                                            HorizontalAlignment="Right" VerticalAlignment="Center" />
                             <Popup Name="PART_Popup" WindowManagerAddShadowHint="False" IsOpen="{TemplateBinding IsDropDownOpen, Mode=TwoWay}"
                                    MinWidth="{Binding Bounds.Width, RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="{TemplateBinding MaxDropDownHeight}"
@@ -68,7 +68,7 @@
                                                       IsDeferredScrollingEnabled="{TemplateBinding (ScrollViewer.IsDeferredScrollingEnabled)}">
                                             <StackPanel>
                                                 <ItemsPresenter Name="PART_ItemsPresenter" Margin="{DynamicResource ComboBoxDropdownContentMargin}" ItemsPanel="{TemplateBinding ItemsPanel}" />
-                                                <TextBlock Name="PART_NoResults" Text="No results" Foreground="{DynamicResource TextSubtleBrush}" FontSize="12" Margin="12,8,12,12" IsVisible="False" />
+                                                <TextBlock Name="PART_NoResults" Text="No results" Foreground="{DynamicResource TextSubtleBrush}" FontSize="{DynamicResource FontBody}" Margin="12,8,12,12" IsVisible="False" />
                                             </StackPanel>
                                         </ScrollViewer>
                                     </Grid>
@@ -87,8 +87,8 @@
                             CornerRadius="{TemplateBinding BoxCorner}" Height="{TemplateBinding BoxHeight}" Width="{TemplateBinding BoxWidth}" Padding="{TemplateBinding BoxPadding}">
                         <Border.Transitions>
                             <Transitions>
-                                <BrushTransition Property="Background" Duration="0:0:0.14" />
-                                <BrushTransition Property="BorderBrush" Duration="0:0:0.14" />
+                                <BrushTransition Property="Background" Duration="{DynamicResource MotionHoverMs}" />
+                                <BrushTransition Property="BorderBrush" Duration="{DynamicResource MotionHoverMs}" />
                                 <DoubleTransition Property="Opacity" Duration="0:0:0.18" />
                             </Transitions>
                         </Border.Transitions>
@@ -110,7 +110,7 @@
             <Setter Property="RenderTransform" Value="scale(1)" />
             <Setter Property="Transitions">
                 <Transitions>
-                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.12" Easing="CubicEaseOut" />
+                    <TransformOperationsTransition Property="RenderTransform" Duration="{DynamicResource MotionPressMs}" Easing="CubicEaseOut" />
                 </Transitions>
             </Setter>
             <Style Selector="^:pointerover /template/ Border#PART_Box">
@@ -185,7 +185,7 @@
             <Setter Property="Padding" Value="0" />
             <Setter Property="HorizontalAlignment" Value="Left" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
-            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontSize" Value="{DynamicResource FontBody}" />
             <Setter Property="MinHeight" Value="0" />
             <Setter Property="MinWidth" Value="0" />
             <Setter Property="Cursor" Value="Hand" />
@@ -193,7 +193,7 @@
                 <ControlTemplate>
                     <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
                         <Grid ColumnDefinitions="Auto,*">
-                            <Border Name="Box" Width="18" Height="18" CornerRadius="5" VerticalAlignment="Center" RenderTransformOrigin="50%,50%"
+                            <Border Name="Box" Width="18" Height="18" CornerRadius="{DynamicResource RadiusCheck}" VerticalAlignment="Center" RenderTransformOrigin="50%,50%"
                                     Background="{DynamicResource SurfaceInputDisabledBrush}" BorderBrush="{DynamicResource TextDisabledBrush}" BorderThickness="1.5">
                                 <Border.Transitions>
                                     <Transitions>
@@ -235,13 +235,13 @@
             <Style Selector="^:pointerover /template/ Border#Box">
                 <Setter Property="BorderBrush" Value="{DynamicResource TextIconBrush}" />
                 <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
-                <Setter Property="BoxShadow" Value="0 0 0 3 #1FFFFFFF" />
+                <Setter Property="BoxShadow" Value="{DynamicResource HoverRing}" />
             </Style>
             <Style Selector="^:pressed /template/ Border#Box">
                 <Setter Property="RenderTransform" Value="scale(0.92)" />
             </Style>
             <Style Selector="^:focus-visible /template/ Border#Box">
-                <Setter Property="BoxShadow" Value="0 0 0 3 #33FFFFFF" />
+                <Setter Property="BoxShadow" Value="{DynamicResource FocusRing}" />
             </Style>
             <Style Selector="^:checked /template/ Border#Box">
                 <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
@@ -273,7 +273,7 @@
             <Setter Property="Background" Value="{DynamicResource SurfaceMenuBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="CornerRadius" Value="{DynamicResource RadiusCard}" />
             <Setter Property="Padding" Value="0,5" />
             <Setter Property="MinWidth" Value="160" />
             <Setter Property="MaxWidth" Value="456" />
@@ -302,12 +302,13 @@
 
   <!-- ===== SPainter building blocks. Panels use these instead of hand-built rows. ===== -->
   <ControlTheme x:Key="{x:Type ctl:ParameterRow}" TargetType="ctl:ParameterRow">
-    <Setter Property="Margin" Value="0,3" />
     <Setter Property="Template">
       <ControlTemplate>
-        <Grid ColumnDefinitions="96,*,56">
+        <Border x:Name="PART_Line" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1" Padding="{DynamicResource SpaceRow}">
+        <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="{DynamicResource ColumnLabel}" /><ColumnDefinition Width="*" /><ColumnDefinition Width="{DynamicResource ColumnValue}" /></Grid.ColumnDefinitions>
           <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-            <TextBlock Text="{TemplateBinding Label}" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}" FontSize="12" />
+            <TextBlock Text="{TemplateBinding Label}" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}" FontSize="{DynamicResource FontBody}" />
             <ctl:InfoTip Text="{TemplateBinding Tip}" IsVisible="{TemplateBinding Tip, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           </StackPanel>
           <Slider Grid.Column="1" Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}" Margin="0,-6" VerticalAlignment="Center"
@@ -316,6 +317,7 @@
           <TextBox Grid.Column="2" Classes="compact" Margin="6,0,0,0"
                    Text="{Binding Value, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay, StringFormat={}{0:0.###}}" />
         </Grid>
+        </Border>
       </ControlTemplate>
     </Setter>
   </ControlTheme>
@@ -328,7 +330,7 @@
     <Setter Property="Template">
       <ControlTemplate>
         <Border Background="Transparent">
-          <ctl:LucideIcon x:Name="PART_Icon" Path="avares://SPainter.App/Assets/icons/info.svg" CurrentColor="{DynamicResource TextMutedColor}" Width="14" Height="14" />
+          <ctl:LucideIcon x:Name="PART_Icon" Path="/Assets/icons/info.svg" CurrentColor="{DynamicResource TextMutedColor}" Width="14" Height="14" />
         </Border>
       </ControlTemplate>
     </Setter>
@@ -336,25 +338,27 @@
       <Setter Property="CurrentColor" Value="{DynamicResource TextIconColor}" />
     </Style>
     <Style Selector="^:warning /template/ ctl|LucideIcon#PART_Icon">
-      <Setter Property="Path" Value="avares://SPainter.App/Assets/icons/triangle-alert.svg" />
+      <Setter Property="Path" Value="/Assets/icons/triangle-alert.svg" />
       <Setter Property="CurrentColor" Value="{DynamicResource WarnColor}" />
     </Style>
   </ControlTheme>
   <ControlTheme x:Key="{x:Type ctl:ColorField}" TargetType="ctl:ColorField">
-    <Setter Property="Margin" Value="0,3" />
     <Setter Property="Template">
       <ControlTemplate>
+        <Border x:Name="PART_Line" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1" Padding="{DynamicResource SpaceRow}">
         <StackPanel>
-          <Grid ColumnDefinitions="96,26,*">
-            <TextBlock Text="{TemplateBinding Label}" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}" FontSize="12" />
-            <Border x:Name="PART_Swatch" Grid.Column="1" Width="22" Height="22" CornerRadius="3" Background="{TemplateBinding SwatchBrush}"
+          <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="{DynamicResource ColumnLabel}" /><ColumnDefinition Width="26" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+            <TextBlock Text="{TemplateBinding Label}" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}" FontSize="{DynamicResource FontBody}" />
+            <Border x:Name="PART_Swatch" Grid.Column="1" Width="{DynamicResource SizeSwatch}" Height="{DynamicResource SizeSwatch}" CornerRadius="{DynamicResource RadiusControl}" Background="{TemplateBinding SwatchBrush}"
                     BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Cursor="Hand" ToolTip.Tip="Open color picker" />
             <TextBox Grid.Column="2" Classes="compact" Margin="6,0,0,0"
                      Text="{Binding Hex, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
           </Grid>
           <TextBlock Text="{TemplateBinding Error}" IsVisible="{TemplateBinding HasError}" Foreground="{DynamicResource StatusErrorBrush}"
-                     FontSize="11" TextWrapping="Wrap" Margin="96,2,0,0" />
+                     FontSize="{DynamicResource FontSmall}" TextWrapping="Wrap" Margin="96,2,0,0" />
         </StackPanel>
+        </Border>
       </ControlTemplate>
     </Setter>
   </ControlTheme>
@@ -362,14 +366,14 @@
     <Setter Property="Margin" Value="0,8,0,4" />
     <Setter Property="Template">
       <ControlTemplate>
-        <TextBlock x:Name="PART_Text" Text="{TemplateBinding ShownText}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+        <TextBlock x:Name="PART_Text" Text="{TemplateBinding ShownText}" FontSize="{DynamicResource FontSmall}" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
       </ControlTemplate>
     </Setter>
     <Style Selector="^:title">
       <Setter Property="Margin" Value="0,0,0,6" />
     </Style>
     <Style Selector="^:title /template/ TextBlock#PART_Text">
-      <Setter Property="FontSize" Value="13" />
+      <Setter Property="FontSize" Value="{DynamicResource FontTitle}" />
       <Setter Property="FontWeight" Value="SemiBold" />
       <Setter Property="Foreground" Value="{DynamicResource TextStrongBrush}" />
     </Style>
@@ -377,53 +381,98 @@
   <ControlTheme x:Key="{x:Type ctl:ListRow}" TargetType="ctl:ListRow">
     <Setter Property="Template">
       <ControlTemplate>
-        <Grid ColumnDefinitions="Auto,*,Auto" MinHeight="26">
+        <Border x:Name="PART_Line" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1" Padding="0,1">
+        <Grid ColumnDefinitions="Auto,*,Auto" MinHeight="{DynamicResource SizeRow}">
           <CheckBox IsVisible="{TemplateBinding ShowToggle}" ToolTip.Tip="{TemplateBinding ToggleTip}" Margin="0,0,8,0"
                     IsChecked="{Binding IsOn, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
-          <TextBlock Grid.Column="1" Text="{TemplateBinding Title}" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextBrush}" />
-          <TextBlock Grid.Column="2" Text="{TemplateBinding Detail}" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="8,0,0,0" />
+          <TextBlock Grid.Column="1" Text="{TemplateBinding Title}" VerticalAlignment="Center" FontSize="{DynamicResource FontBody}" Foreground="{DynamicResource TextBrush}" />
+          <TextBlock Grid.Column="2" Text="{TemplateBinding Detail}" VerticalAlignment="Center" FontSize="{DynamicResource FontSmall}" Foreground="{DynamicResource TextMutedBrush}" Margin="8,0,0,0" />
         </Grid>
+        </Border>
       </ControlTemplate>
     </Setter>
   </ControlTheme>
   <ControlTheme x:Key="{x:Type ctl:ChoiceField}" TargetType="ctl:ChoiceField">
-    <Setter Property="Margin" Value="0,3" />
     <Setter Property="Template">
       <ControlTemplate>
-        <Grid ColumnDefinitions="96,*">
+        <Border x:Name="PART_Line" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1" Padding="{DynamicResource SpaceRow}">
+        <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="{DynamicResource ColumnLabel}" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
           <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-            <TextBlock Text="{TemplateBinding Label}" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}" FontSize="12" />
+            <TextBlock Text="{TemplateBinding Label}" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}" FontSize="{DynamicResource FontBody}" />
             <ctl:InfoTip Text="{TemplateBinding Tip}" IsVisible="{TemplateBinding Tip, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           </StackPanel>
           <ctl:AccentComboBox Grid.Column="1" Size="Small" HorizontalAlignment="Stretch" ItemsSource="{TemplateBinding ItemsSource}"
                               PlaceholderText="{TemplateBinding PlaceholderText}"
                               SelectedItem="{Binding SelectedItem, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
         </Grid>
+        </Border>
       </ControlTemplate>
     </Setter>
   </ControlTheme>
   <ControlTheme x:Key="{x:Type ctl:ToggleField}" TargetType="ctl:ToggleField">
-    <Setter Property="Margin" Value="0,3" />
     <Setter Property="Template">
       <ControlTemplate>
-        <Grid ColumnDefinitions="96,*">
-          <TextBlock Text="{TemplateBinding Label}" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}" FontSize="12" />
+        <Border x:Name="PART_Line" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1" Padding="{DynamicResource SpaceRow}">
+        <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="{DynamicResource ColumnLabel}" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+          <TextBlock Text="{TemplateBinding Label}" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}" FontSize="{DynamicResource FontBody}" />
           <CheckBox Grid.Column="1" IsChecked="{Binding IsOn, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
         </Grid>
+        </Border>
       </ControlTemplate>
     </Setter>
   </ControlTheme>
   <ControlTheme x:Key="{x:Type ctl:TextureField}" TargetType="ctl:TextureField">
-    <Setter Property="Margin" Value="0,3" />
     <Setter Property="Template">
       <ControlTemplate>
-        <Grid ColumnDefinitions="96,*,Auto,Auto">
-          <TextBlock Text="{TemplateBinding Label}" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}" FontSize="12" />
-          <TextBlock Grid.Column="1" Text="{TemplateBinding FileName}" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" FontSize="12"
+        <Border x:Name="PART_Line" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1" Padding="{DynamicResource SpaceRow}">
+        <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="{DynamicResource ColumnLabel}" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+          <TextBlock Text="{TemplateBinding Label}" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}" FontSize="{DynamicResource FontBody}" />
+          <TextBlock Grid.Column="1" Text="{TemplateBinding FileName}" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" FontSize="{DynamicResource FontBody}"
                      ToolTip.Tip="{TemplateBinding Path}" />
           <ctl:AccentButton x:Name="PART_Browse" Grid.Column="2" Size="Small" Icon="search" Margin="6,0,0,0" ToolTip.Tip="Choose image" />
           <ctl:AccentButton x:Name="PART_Clear" Grid.Column="3" Size="Small" Icon="x" Margin="4,0,0,0" ToolTip.Tip="Remove image" />
         </Grid>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </ControlTheme>
+  <!-- Header of a collapsible section: chevron and title, the whole line is clickable. -->
+  <ControlTheme x:Key="SectionToggle" TargetType="ToggleButton">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border x:Name="PART_Box" Background="{TemplateBinding Background}" CornerRadius="{DynamicResource RadiusControl}" Padding="2,6">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <ctl:LucideIcon x:Name="PART_Chevron" Path="/Assets/icons/chevron-right.svg" CurrentColor="{DynamicResource TextMutedColor}" Width="12" Height="12" VerticalAlignment="Center" />
+            <TextBlock Text="{TemplateBinding Content}" FontSize="{DynamicResource FontSmall}" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+          </StackPanel>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+    <Style Selector="^:checked /template/ ctl|LucideIcon#PART_Chevron">
+      <Setter Property="Path" Value="/Assets/icons/chevron-down.svg" />
+    </Style>
+    <Style Selector="^:pointerover /template/ Border#PART_Box">
+      <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+    </Style>
+  </ControlTheme>
+  <ControlTheme x:Key="{x:Type ctl:Section}" TargetType="ctl:Section">
+    <Setter Property="IsExpanded" Value="True" />
+    <Setter Property="Margin" Value="0,4,0,0" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="0,2,0,0">
+          <StackPanel>
+            <ToggleButton Theme="{StaticResource SectionToggle}" Content="{TemplateBinding ShownTitle}"
+                          IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
+            <ContentPresenter Content="{TemplateBinding Content}" IsVisible="{TemplateBinding IsExpanded}" Margin="0,2,0,6" />
+          </StackPanel>
+        </Border>
       </ControlTemplate>
     </Setter>
   </ControlTheme>

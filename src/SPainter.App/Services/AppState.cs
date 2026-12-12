@@ -1,3 +1,4 @@
+using SPainter.Core.Config;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Platform;
@@ -9,8 +10,10 @@ public sealed class AppState
 {
     public WindowPlacement? Window { get; set; }
     public List<string> Recent { get; set; } = [];
+    /// <summary>Sections the user collapsed (see Controls/Section.cs).</summary>
+    public HashSet<string> Collapsed { get; set; } = [];
 
-    public const int MaxRecent = 12;
+    public static int MaxRecent { get; } = AppConfig.Behavior.App.RecentFiles;
     static readonly JsonStore<AppState> Store = new("state.json");
     public static AppState Current => Store.Value;
     public static void Change(Action<AppState> change) => Store.Change(change);

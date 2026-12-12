@@ -10,7 +10,7 @@ struct UvConstants
     uint Emission; uint Height; uint Bake; uint Thick;
     uint Id; uint Pos; uint Vertices; uint Mode;
     float2 Pan; float Zoom; float Aspect;
-    uint Bent; uint Pad0; uint Pad1; uint Pad2;
+    uint Bent; uint Baked; uint Pad1; uint Pad2;
 };
 ConstantBuffer<UvConstants> U : register(b0);
 
@@ -55,6 +55,8 @@ float4 PSUvBackground(FsOut i) : SV_Target
         case 8: { Texture2D<float2> b = ResourceDescriptorHeap[U.Bake]; return float4(b.Sample(LinearClamp, tc).yyy, 1); }
         case 9: { Texture2D<float> t = ResourceDescriptorHeap[U.Thick]; return float4(t.Sample(LinearClamp, tc).xxx, 1); }
         case 10: { Texture2D<float4> d = ResourceDescriptorHeap[U.Id]; return float4(d.Sample(LinearClamp, tc).rgb, 1); }
+        case 13: { Texture2D<float4> bk = ResourceDescriptorHeap[U.Baked]; return float4(bk.Sample(LinearClamp, tc).xyz * 0.5 + 0.5, 1); }
+        case 14: { Texture2D<float4> bk = ResourceDescriptorHeap[U.Baked]; return float4((bk.Sample(LinearClamp, tc).w * 0.5 + 0.5).xxx, 1); }
         case 11: { Texture2D<float4> bn = ResourceDescriptorHeap[U.Bent]; return float4(bn.Sample(LinearClamp, tc).xyz * 0.5 + 0.5, 1); }
         case 12: { Texture2D<float4> n = ResourceDescriptorHeap[U.Normal]; return float4(n.Sample(LinearClamp, tc).xyz * 0.5 + 0.5, 1); } // no mesh here: the tangent space normal
         default: return float4(color.Sample(LinearClamp, tc).rgb, 1);

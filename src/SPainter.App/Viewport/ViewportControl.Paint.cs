@@ -34,7 +34,7 @@ public sealed partial class ViewportControl
     bool PaintPressed(PointerPressedEventArgs e)
     {
         var p = e.GetCurrentPoint(this);
-        if (!PaintToolActive || !p.Properties.IsLeftButtonPressed || e.KeyModifiers.HasFlag(KeyModifiers.Alt) || _gpu == null || _renderer == null || Session == null) return false;
+        if (!PaintToolActive || !p.Properties.IsLeftButtonPressed || _gpu == null || _renderer == null || Session == null) return false;
         var brush = AppServices.Brush;
         var pos = ToPixels(e.GetPosition(this));
         switch (brush.CurrentTool)
@@ -64,7 +64,7 @@ public sealed partial class ViewportControl
 
     bool PaintReleased(PointerReleasedEventArgs e)
     {
-        if (!_painting) return false;
+        if (!_painting || e.InitialPressMouseButton != MouseButton.Left) return false;
         _painting = false;
         e.Pointer.Capture(null);
         EndStroke(_erasing ? "Erase Stroke" : "Paint Stroke");
@@ -220,20 +220,5 @@ public sealed partial class ViewportControl
         if (set == null) return;
         AppServices.Brush.SetPickedColor(_gpu!.Engine.SampleColor(set, hit.Uv));
         Session.ReportStatus($"Picked color {AppServices.Brush.ColorHex}");
-    }
-
-    /// <summary>Tool shortcuts: N navigate, B paint, E erase, G fill, I picker, [ ] size.</summary>
-    bool PaintKey(KeyEventArgs e)
-    {
-        var b = AppServices.Brush;
-        if (Shortcuts.Matches("tool.navigate", e)) b.Tool = PaintTool.Navigate;
-        else if (Shortcuts.Matches("tool.paint", e)) b.Tool = PaintTool.Paint;
-        else if (Shortcuts.Matches("tool.erase", e)) b.Tool = PaintTool.Erase;
-        else if (Shortcuts.Matches("tool.fill", e)) b.Tool = PaintTool.Fill;
-        else if (Shortcuts.Matches("tool.picker", e)) b.Tool = PaintTool.Picker;
-        else if (Shortcuts.Matches("brush.smaller", e)) b.Size = Math.Max(1, b.Size / 1.15);
-        else if (Shortcuts.Matches("brush.bigger", e)) b.Size = Math.Min(500, b.Size * 1.15);
-        else return false;
-        return true;
     }
 }

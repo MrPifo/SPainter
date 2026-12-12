@@ -5,7 +5,7 @@ namespace SPainter.Architecture.Tests;
 
 /// <summary>
 /// Enforces the UI standard (docs/ui-standard.md): views compose shared controls and tokens only.
-/// Colors live in Theme/Tokens.axaml, looks live in Theme/Styles.axaml and Theme/Controls.axaml.
+/// Colors live in config/theme.toml, looks live in Theme/Styles.axaml and Theme/Controls.axaml.
 /// </summary>
 public partial class UiRules
 {
@@ -40,7 +40,7 @@ public partial class UiRules
 
     [Fact]
     public void Views_UseTokens_NotColorCodes() =>
-        AssertNone(ViewFiles(), HexColor(), "Color codes in views. Use a {DynamicResource ...} key from Theme/Tokens.axaml:");
+        AssertNone(ViewFiles(), HexColor(), "Color codes in views. Use a {DynamicResource ...} key from config/theme.toml:");
 
     [Fact]
     public void Views_UseSharedControls() =>
@@ -56,6 +56,23 @@ public partial class UiRules
 
     [Fact]
     public void ThemeStyles_UseOnlyTokens() =>
-        AssertNone([Path.Combine(AppDir, "Theme", "Styles.axaml"), Path.Combine(AppDir, "Theme", "Controls.axaml")], HexColor(),
-            "Color codes in theme styles. Add a token to Theme/Tokens.axaml and reference it:");
+        AssertNone(Directory.EnumerateFiles(Path.Combine(AppDir, "Theme"), "*.axaml"), HexColor(),
+            "Color codes in theme styles. Add a token to config/theme.toml and reference it:");
+
+    [GeneratedRegex(@"Color\.(Parse\(""#|FromRgb\(0x|FromArgb\(0x[0-9A-F]+, *0x)")] private static partial Regex CodeColor();
+    [GeneratedRegex(@"\{DynamicResource (\w+?)(Color|Brush)\}")] private static partial Regex ColorKey();
+
+    [Fact]
+    public void Controls_HaveNoFixedColors() =>
+        AssertNone(Directory.EnumerateFiles(Path.Combine(AppDir, "Controls"), "*.cs"), CodeColor(), "Fixed colors in controls. Add them to config/theme.toml:");
+
+    [Fact]
+    public void ColorKeys_ExistInTheme()
+    {
+        var theme = SPainter.Core.Config.AppConfig.Theme.Colors.Select(c => c.Key).ToHashSet();
+        var missing = new[] { "Theme", "Views", "Dialogs" }.SelectMany(d => Directory.EnumerateFiles(Path.Combine(AppDir, d), "*.axaml"))
+            .SelectMany(f => ColorKey().Matches(File.ReadAllText(f)).Select(m => m.Groups[1].Value))
+            .Where(k => !k.StartsWith("ComboBox") && !theme.Contains(k)).Distinct().ToList();
+        Assert.True(missing.Count == 0, "Color keys missing in config/theme.toml: " + string.Join(", ", missing));
+    }
 }

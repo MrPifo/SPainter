@@ -1,3 +1,4 @@
+using SPainter.Core.Config;
 using System.Collections.ObjectModel;
 using Microsoft.Extensions.Logging;
 using Serilog;
@@ -87,7 +88,7 @@ public static class AppServices
         WirePaint();
         WireRecent();
         // Autosave: a recovery copy every 2 minutes while there are unsaved changes (on the UI thread, document owner).
-        _autosave = new System.Threading.Timer(_ => Avalonia.Threading.Dispatcher.UIThread.Post(Autosave), null, TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(2));
+        _autosave = new System.Threading.Timer(_ => Avalonia.Threading.Dispatcher.UIThread.Post(Autosave), null, TimeSpan.FromMinutes(AppConfig.Behavior.App.AutosaveMinutes), TimeSpan.FromMinutes(AppConfig.Behavior.App.AutosaveMinutes));
         LibraryPaths.EnsureCreated();
         Environments = new EnvironmentCatalog(LibraryPaths.BuiltInHdri, LibraryPaths.Hdri);
         Library = new LibraryIndex();
@@ -216,9 +217,10 @@ public sealed class GpuContext : IDisposable
     SPainter.Core.Geometry.ModelData? _highPolyModel;
     Task? _highPolyLoad;
     BakeValues? _bakeApplied;
+    static readonly TimeSpan MapPause = TimeSpan.FromMilliseconds(AppConfig.Behavior.Bake.MapPauseMs);
     bool _bakeRequested, _pumping;
 
-    /// <summary>The bake settings the maps were (or are being) baked with. Null until the project's first sync.</summary>
+    /// <summary>The bake settings the maps were (or are being) baked with. Null before the first bake.</summary>
     public BakeValues? AppliedBake => _bakeApplied;
     /// <summary>A bake is waiting for the high poly or running.</summary>
     public bool BakeBusy => _bakeRequested || Engine.IsBaking || _highPolyLoad is { IsCompleted: false };
@@ -230,13 +232,14 @@ public sealed class GpuContext : IDisposable
     /// <summary>Forgets what was baked (another project was opened). The next sync takes the new project's settings.</summary>
     public void ResetBake() { _bakeApplied = null; _bakeRequested = false; }
 
-    /// <summary>True when the project's bake settings differ from the ones the maps were baked with, or a bake was cancelled.</summary>
+    /// <summary>True when the mesh maps are missing or incomplete, or the bake settings changed since the last bake.</summary>
     public bool BakeOutdated(Project project) =>
-        (_bakeApplied != null && project.Bake.Values != _bakeApplied) || Engine.HasIncompleteBake(project.ActiveSets);
+        (_bakeApplied != null && project.Bake.Values != _bakeApplied) || Engine.NeedsBake(project.ActiveSets);
 
-    /// <summary>Starts a bake with the project's current settings. Nothing bakes unless this is called (or the maps do not exist yet).</summary>
+    /// <summary>Starts a bake with the project's current settings. This is the only way a bake starts.</summary>
     public void StartBake(Project project)
     {
+        if (BakeBusy) return;
         Apply(project.Bake.Values);
         _bakeRequested = true;
         ResourcesChanged?.Invoke();
@@ -250,10 +253,10 @@ public sealed class GpuContext : IDisposable
         eb.CurvatureRadius = v.CurvatureRadius; eb.CurvatureGain = v.CurvatureGain; eb.Smooth = v.Smooth;
     }
 
-    /// <summary>Settings of the document to the engine, only when a bake starts. The high poly loads in the background; the bake waits for it.</summary>
+    /// <summary>Starts a requested bake. The high poly loads in the background first.</summary>
     void SyncBake(Project project)
     {
-        if (_bakeApplied == null) Apply(project.Bake.Values);
+        if (!_bakeRequested) return;
         var b = _bakeApplied!;
         if (b.HighPoly != _highPolyPath)
         {
@@ -266,16 +269,16 @@ public sealed class GpuContext : IDisposable
                 _highPolyLoad = Task.Run(() => SPainter.IO.Mesh.MeshImporter.Load(path)).ContinueWith(t => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                 {
                     if (path != _highPolyPath) return;
-                    if (t.IsFaulted) { log.LogError(t.Exception, "High poly could not be loaded: {Path}", path); AppServices.Session.ReportStatus($"High poly could not be loaded: {t.Exception?.InnerException?.Message}"); return; }
+                    if (t.IsFaulted) { _bakeRequested = false; _highPolyPath = ""; log.LogError(t.Exception, "High poly could not be loaded: {Path}", path); AppServices.Session.ReportStatus($"High poly could not be loaded: {t.Exception?.InnerException?.Message}"); return; }
                     _highPolyModel = t.Result;
                     ResourcesChanged?.Invoke();
                 }));
             }
         }
         Engine.HighPoly = _highPolyModel == null ? null : new HighPolyBake(_highPolyModel, b.Front, b.Rear, b.AoSamples, b.AoDistance);
-        var pending = HighPolyPending();
-        Engine.HoldBake = pending;
-        if (_bakeRequested && !pending) { _bakeRequested = false; Engine.Rebake(); }
+        if (HighPolyPending()) return;
+        _bakeRequested = false;
+        Engine.StartBake(project.ActiveSets);
     }
 
     /// <summary>Runs the queued bake one step per UI tick (below input and paint priority), so the app stays responsive and shows the progress.</summary>
@@ -294,7 +297,13 @@ public sealed class GpuContext : IDisposable
         catch (Exception e) { _logs.CreateLogger<GpuContext>().LogError(e, "Bake step failed"); Engine.CancelBake(); }
         BakeProgressChanged?.Invoke();
         ResourcesChanged?.Invoke(); // the viewport shows the maps filling up
-        if (more) { Avalonia.Threading.Dispatcher.UIThread.Post(PumpTick, Avalonia.Threading.DispatcherPriority.Background); return; }
+        if (more)
+        {
+            // A short stop after every map, so each result can be seen before the view moves on.
+            if (Engine.MapFinished) Avalonia.Threading.DispatcherTimer.RunOnce(PumpTick, MapPause);
+            else Avalonia.Threading.Dispatcher.UIThread.Post(PumpTick, Avalonia.Threading.DispatcherPriority.Background);
+            return;
+        }
         _pumping = false;
         BakeActiveChanged?.Invoke(false);
         ResourcesChanged?.Invoke();
@@ -373,7 +382,7 @@ public sealed class GpuContext : IDisposable
     }
 
     /// <summary>Equirect width used for IBL. The source cube is 512, so more detail is not visible.</summary>
-    const int MaxEquirectWidth = 2048;
+    static readonly int MaxEquirectWidth = AppConfig.Limits.Environment.MaxHdriWidth;
 
     static ImageRgba32F Decode(EnvironmentEntry entry) => entry.Path is { } path
         ? RadianceHdr.Load(path, MaxEquirectWidth)

@@ -1,0 +1,51 @@
+# Technische Grenzen. Änderung: App neu starten (Release: neu bauen).
+# Falsche Werte meldet die App beim Start mit Datei, Schlüssel und Erlaubtem.
+
+[paint]
+tile-size = 64                     # Kachel beim Malen und Undo (px). Zweierpotenz 16 bis 256
+max-dabs  = 4096                   # Pinselabdrücke pro GPU-Durchlauf. 256 bis 65536
+
+[layers]
+max-depth = 4                      # Ebenen ineinander (Gruppen, Masken). 1 bis 8
+
+[engine]
+fill-slots       = 512             # Plätze für Fill-Layer mit Bildern pro Durchlauf. 64 bis 4096
+bake-band-pixels = 2097152         # Pixel pro Bake-Schritt. Kleiner = flüssigere UI, langsamerer Bake. 65536 bis 16777216
+ao-band-pixels   = 1048576         # Wie oben für AO. 65536 bis 16777216
+
+[ground]
+size    = 512                      # Auflösung des Bodenschattens (px). Zweierpotenz 64 bis 2048
+samples = 96                       # Strahlen pro Pixel. 8 bis 512
+
+[environment]
+cube-size          = 512           # Himmels-Würfel (px). Zweierpotenz 128 bis 2048
+specular-size      = 256           # Würfel für Spiegelungen (px). Zweierpotenz 64 bis 1024
+irradiance-size    = 32            # Würfel für diffuses Licht (px). Zweierpotenz 16 bis 128
+specular-mips      = 6             # Rauheits-Stufen der Spiegelungen. 2 bis 7
+specular-samples   = 1024          # Stichproben pro Pixel. 64 bis 4096
+irradiance-samples = 2048          # Stichproben pro Pixel. 64 bis 8192
+max-hdri-width     = 2048          # Breitere HDRIs werden verkleinert (px). 512 bis 8192
+
+[viewport]
+msaa        = 4                    # Kantenglättung. 2 | 4 | 8
+frame-slots = 3                    # Frames gleichzeitig unterwegs. 3 bis 6
+
+[gpu]
+bindless-descriptors = 65536       # Plätze für Texturen und Puffer. 4096 bis 1000000
+render-targets       = 256         # 64 bis 2048
+depth-targets        = 64          # 16 bis 512
+timer-passes         = 64          # Messpunkte der GPU-Zeit. 16 bis 512
+
+[network]
+mcp-port             = 47811       # MCP-Server der App. 1024 bis 65535
+unity-link-port      = 47812       # Muss zum Port im Unity-Package passen (SPainterLinkServer.cs). 1024 bis 65535
+unity-timeout-seconds = 30         # 1 bis 600
+unity-ping-ms        = 600         # Wie lange auf Unity gewartet wird. 100 bis 10000
+
+[history]
+undo-steps = 200                   # 10 bis 1000
+
+[images]
+thumbnail-size   = 128             # Vorschaubilder im Shelf (px). 32 bis 512
+brush-alpha-size = 256             # Pinselform (px). 64 bis 1024
+screenshot-max   = 2048            # Größtes MCP-Bildschirmfoto (px). 256 bis 8192

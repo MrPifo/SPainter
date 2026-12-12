@@ -1,3 +1,4 @@
+using SPainter.Core.Config;
 using System.ComponentModel;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -344,7 +345,7 @@ public sealed class ViewportTools(IAppBridge app) : ToolBase(app)
     [McpServerTool(Name = "viewport_screenshot", ReadOnly = true), Description("Renders the 3D viewport offscreen and returns a PNG. Use it to check your material.")]
     public async Task<IEnumerable<AIContent>> Screenshot(int width = 768, int height = 512, [Description("true = the 2D UV view of the active texture set (open the 2D View tab once)")] bool uv = false)
     {
-        width = Math.Clamp(width, 64, 2048); height = Math.Clamp(height, 64, 2048);
+        width = Math.Clamp(width, 64, AppConfig.Limits.Images.ScreenshotMax); height = Math.Clamp(height, 64, AppConfig.Limits.Images.ScreenshotMax);
         var png = await App.OnUi(() => uv ? App.RenderUvPng(width, height) : App.RenderPng(width, height))
                   ?? throw new McpException(uv ? "The 2D view is not ready. Open the 2D View tab once." : "The viewport is not ready yet. Open the 3D View.");
         return [new TextContent($"Viewport {width}x{height}"), new DataContent(png, "image/png")];

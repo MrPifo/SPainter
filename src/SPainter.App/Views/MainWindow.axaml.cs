@@ -1,3 +1,4 @@
+using SPainter.Core.Config;
 using System.Diagnostics;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -18,7 +19,7 @@ using SPainter.IO.ProjectFiles;
 
 namespace SPainter.App.Views;
 
-public partial class MainWindow : Window
+public partial class MainWindow : Window, IShortcutHandler
 {
     static readonly FilePickerFileType ProjectType = new("SPainter Project") { Patterns = ["*" + ProjectFile.Extension] };
     bool _closingConfirmed;
@@ -28,6 +29,13 @@ public partial class MainWindow : Window
         InitializeComponent();
         WindowPlacement.Restore(this);
         WindowPlacement.Track(this);
+        _shortcuts = new()
+        {
+            ["project.new"] = NewAsync, ["project.open"] = OpenAsync, ["project.save"] = () => SaveAsync(false), ["project.saveAs"] = () => SaveAsync(true),
+            ["mesh.bake"] = BakeAsync,
+            ["edit.undo"] = () => { Vm?.UndoCommand.Execute(null); return Task.CompletedTask; },
+            ["edit.redo"] = () => { Vm?.RedoCommand.Execute(null); return Task.CompletedTask; },
+        };
         BindShortcuts();
         WireBakeProcess();
         Shortcuts.Changed += BindShortcuts;
@@ -43,27 +51,31 @@ public partial class MainWindow : Window
 
     MainWindowViewModel? Vm => DataContext as MainWindowViewModel;
 
-    /// <summary>Window shortcuts from the shortcut table (user-editable).</summary>
+    readonly Dictionary<string, Func<Task>> _shortcuts;
+
+    public IReadOnlyList<string> ShortcutIds => [.. _shortcuts.Keys];
+
+    public async void RunShortcut(string id) => await _shortcuts[id]();
+
+    /// <summary>Window shortcuts from the shortcut table (user-editable), also shown in the menus and tooltips.</summary>
     void BindShortcuts()
     {
         KeyBindings.Clear();
-        void Bind(string id, Func<Task> run) { if (Shortcuts.Gesture(id) is { } g) KeyBindings.Add(new KeyBinding { Gesture = g, Command = new AsyncRelayCommand(run) }); }
-        Bind("mesh.import", ImportMeshAsync);
-        Bind("project.new", NewAsync);
-        Bind("project.open", OpenAsync);
-        Bind("project.save", () => SaveAsync(false));
-        Bind("project.saveAs", () => SaveAsync(true));
-        Bind("export.dialog", ExportAsync);
-        Bind("export.quick", QuickExportAsync);
-        Bind("mesh.bake", BakeAsync);
-        Bind("edit.undo", () => { Vm?.UndoCommand.Execute(null); return Task.CompletedTask; });
-        Bind("edit.redo", () => { Vm?.RedoCommand.Execute(null); return Task.CompletedTask; });
+        foreach (var id in ShortcutIds)
+            if (Shortcuts.Gesture(id) is { } g) KeyBindings.Add(new KeyBinding { Gesture = g, Command = new RelayCommand(() => RunShortcut(id)) });
+        foreach (var (item, id) in new[] { (NewItem, "project.new"), (OpenItem, "project.open"), (SaveItem, "project.save"), (SaveAsItem, "project.saveAs"),
+                     (BakeItem, "mesh.bake"), (UndoItem, "edit.undo"), (RedoItem, "edit.redo") })
+            item.InputGesture = Shortcuts.Gesture(id);
+        ToolTip.SetTip(BakeButton, $"Bake the mesh maps now{KeyHint("mesh.bake")}");
+        BakeHint.Text = $"The mesh maps are missing or outdated. Bake{KeyHint("mesh.bake")} to update AO, curvature and the other maps.";
+        static string KeyHint(string id) => Shortcuts.GestureText(id) is { Length: > 0 } k ? $" ({Shortcuts.Display(k)})" : "";
     }
 
     /// <summary>Opens a project file (command line, file association).</summary>
     public Task OpenFileAsync(string path) => OpenPathAsync(path);
 
-    async void OnShortcuts(object? s, RoutedEventArgs e) => await new ShortcutsDialog().ShowDialog<bool>(this);
+    async void OnSettings(object? s, RoutedEventArgs e) => await SettingsAsync();
+    Task SettingsAsync() => new SettingsDialog().ShowDialog<bool>(this);
 
     async void OnCheckUpdates(object? s, RoutedEventArgs e)
     {
@@ -123,9 +135,7 @@ public partial class MainWindow : Window
 
     void OnBakeOptions(object? s, RoutedEventArgs e) => BakePanel.ShowFor(this, Session.Project.Bake);
 
-    void OnCancelBake(object? s, RoutedEventArgs e) => AppServices.Gpu?.CancelBake();
-
-    /// <summary>Locks the work area while a bake runs and shows the progress. Esc cancels.</summary>
+    /// <summary>Locks the work area while a bake runs and shows the progress. Esc cancels (no button).</summary>
     void WireBakeProcess()
     {
         AppServices.BakeActiveChanged += active => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
@@ -143,16 +153,22 @@ public partial class MainWindow : Window
             if (e.Key == Avalonia.Input.Key.Escape) AppServices.Gpu?.CancelBake();
             e.Handled = true;
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        var hint = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        var hint = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(AppConfig.Behavior.App.HintRefreshMs) };
         hint.Tick += (_, _) => RefreshBakeHint();
         hint.Start();
     }
 
+    static readonly string[] MapNames = ["Normal", "Height", "Ambient Occlusion", "Bent Normal", "Curvature", "Thickness", "ID"];
+
     void UpdateBakeProgress()
     {
         if (AppServices.Gpu?.Engine is not { } engine) return;
-        BakeBar.Value = engine.BakeProgress;
-        BakeText.Text = $"{engine.BakeLabel}  {engine.BakeProgress * 100:0}%";
+        // One bar for the whole bake: it never jumps back between the maps.
+        var map = (int)engine.CurrentMap;
+        var total = engine.MapProgress.Sum() / MapNames.Length;
+        BakeMapText.Text = $"Baking {MapNames[map]}";
+        BakeCountText.Text = $"{map + 1}/{MapNames.Length}  ·  {total * 100:0}%";
+        BakeBar.Value = total;
     }
 
     /// <summary>Subtle hint next to the Bake button when the maps do not match the bake settings.</summary>

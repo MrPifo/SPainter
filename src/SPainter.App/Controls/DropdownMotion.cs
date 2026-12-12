@@ -1,3 +1,4 @@
+using SPainter.Core.Config;
 using Avalonia;
 using Avalonia.Animation;
 using Avalonia.Animation.Easings;
@@ -20,8 +21,8 @@ public static class DropdownMotion
         {
             target.Transitions =
             [
-                new DoubleTransition { Property = Visual.OpacityProperty, Duration = TimeSpan.FromMilliseconds(140) },
-                new TransformOperationsTransition { Property = Visual.RenderTransformProperty, Duration = TimeSpan.FromMilliseconds(170), Easing = new CubicEaseOut() },
+                new DoubleTransition { Property = Visual.OpacityProperty, Duration = TimeSpan.FromMilliseconds(AppConfig.Style.Motion.PopupFadeMs) },
+                new TransformOperationsTransition { Property = Visual.RenderTransformProperty, Duration = TimeSpan.FromMilliseconds(AppConfig.Style.Motion.PopupMoveMs), Easing = new CubicEaseOut() },
             ];
             target.Opacity = 1;
             target.RenderTransform = TransformOperations.Parse("translate(0px, 0px)");

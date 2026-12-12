@@ -1,3 +1,4 @@
+using SPainter.Core.Config;
 using SPainter.Gpu;
 using Vortice.Direct3D12;
 using Vortice.Dxc;
@@ -8,8 +9,8 @@ namespace SPainter.Rendering;
 /// <summary>Image based lighting from an equirect HDR: source cube with mips, GGX-prefiltered specular cube, diffuse irradiance cube.</summary>
 public sealed class EnvironmentLight : IDisposable
 {
-    const int CubeSize = 512, SpecSize = 256, IrrSize = 32;
-    public const int SpecularMips = 6;
+    static readonly int CubeSize = AppConfig.Limits.Environment.CubeSize, SpecSize = AppConfig.Limits.Environment.SpecularSize, IrrSize = AppConfig.Limits.Environment.IrradianceSize;
+    public static int SpecularMips { get; } = AppConfig.Limits.Environment.SpecularMips;
     readonly GpuDevice _gpu;
     readonly List<ID3D12Resource> _resources = [];
     readonly List<uint> _descriptors = [];
@@ -45,8 +46,8 @@ public sealed class EnvironmentLight : IDisposable
             for (var m = 1; m < cubeMips; m++) Run(list, down, cubeUav[m - 1], cubeUav[m], CubeSize >> m);
             list.ResourceBarrierTransition(cube, ResourceStates.UnorderedAccess, ResourceStates.AllShaderResource);
             for (var m = 0; m < SpecularMips; m++)
-                Run(list, prefilter, cubeSrv, specUav[m], SpecSize >> m, cubeMips, m / (float)(SpecularMips - 1), m == 0 ? 1u : 1024u);
-            Run(list, irradiance, cubeSrv, irrUav, IrrSize, cubeMips, 0, 2048);
+                Run(list, prefilter, cubeSrv, specUav[m], SpecSize >> m, cubeMips, m / (float)(SpecularMips - 1), m == 0 ? 1u : (uint)AppConfig.Limits.Environment.SpecularSamples);
+            Run(list, irradiance, cubeSrv, irrUav, IrrSize, cubeMips, 0, (uint)AppConfig.Limits.Environment.IrradianceSamples);
             list.ResourceBarrierTransition(spec, ResourceStates.UnorderedAccess, ResourceStates.AllShaderResource);
             list.ResourceBarrierTransition(irr, ResourceStates.UnorderedAccess, ResourceStates.AllShaderResource);
         });

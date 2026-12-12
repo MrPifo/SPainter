@@ -1,3 +1,4 @@
+using SPainter.Core.Config;
 using System.Net;
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Builder;
@@ -50,7 +51,7 @@ public interface IAppBridge
 /// </summary>
 public sealed class McpHost : IAsyncDisposable
 {
-    public const int DefaultPort = 47811;
+    public static int DefaultPort { get; } = AppConfig.Limits.Network.McpPort;
     readonly WebApplication _app;
     public string Url { get; }
     public string Token { get; }
@@ -67,11 +68,11 @@ public sealed class McpHost : IAsyncDisposable
         return token;
     }
 
-    public static async Task<McpHost> StartAsync(IAppBridge bridge, string token, ILoggerFactory logs, int port = DefaultPort)
+    public static async Task<McpHost> StartAsync(IAppBridge bridge, string token, ILoggerFactory logs, int? port = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
-        builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, port));
+        builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, (port ?? DefaultPort)));
         builder.Services.AddSingleton(bridge);
         builder.Services.AddSingleton(logs);
         builder.Services.AddMcpServer(o => o.ServerInfo = new() { Name = "spainter", Version = typeof(McpHost).Assembly.GetName().Version?.ToString(3) ?? "0" })
@@ -99,8 +100,8 @@ public sealed class McpHost : IAsyncDisposable
         });
         app.MapMcp("/mcp");
         await app.StartAsync();
-        log.LogInformation("MCP server on http://127.0.0.1:{Port}/mcp", port);
-        return new McpHost(app, $"http://127.0.0.1:{port}/mcp", token);
+        log.LogInformation("MCP server on http://127.0.0.1:{Port}/mcp", (port ?? DefaultPort));
+        return new McpHost(app, $"http://127.0.0.1:{(port ?? DefaultPort)}/mcp", token);
     }
 
     /// <summary>The JSON to paste into Claude's MCP config.</summary>

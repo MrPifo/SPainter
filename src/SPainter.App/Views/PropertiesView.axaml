@@ -5,6 +5,11 @@
              x:Class="SPainter.App.Views.PropertiesView"
              x:DataType="vm:PropertiesToolViewModel">
   <UserControl.DataTemplates>
+    <DataTemplate DataType="vm:PropertyGroupViewModel">
+      <ctl:Section Title="{Binding Title}" StateKey="{Binding Key}">
+        <ItemsControl ItemsSource="{Binding Rows}" />
+      </ctl:Section>
+    </DataTemplate>
     <DataTemplate DataType="vm:SectionViewModel">
       <ctl:SectionHeader Kind="{Binding Kind}" Text="{Binding Title}" />
     </DataTemplate>
@@ -50,6 +55,6 @@
     </DataTemplate>
   </UserControl.DataTemplates>
   <ScrollViewer>
-    <ItemsControl ItemsSource="{Binding Rows}" Margin="10,6" />
+    <ItemsControl ItemsSource="{Binding Items}" Margin="{DynamicResource SpacePanel}" />
   </ScrollViewer>
 </UserControl>

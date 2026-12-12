@@ -18,6 +18,7 @@
     <PackageVersion Include="Serilog" Version="4.4.2" />
     <PackageVersion Include="Serilog.Sinks.File" Version="8.0.0" />
     <PackageVersion Include="Serilog.Extensions.Logging" Version="11.0.1" />
+    <PackageVersion Include="Tomlyn" Version="2.11.2" />
     <PackageVersion Include="Velopack" Version="1.2.161" />
     <PackageVersion Include="Silk.NET.Assimp" Version="2.23.0" />
     <PackageVersion Include="SharpGLTF.Core" Version="1.0.7" />

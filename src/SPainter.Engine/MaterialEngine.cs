@@ -1,3 +1,4 @@
+using SPainter.Core.Config;
 using System.Diagnostics;
 using System.Numerics;
 using Microsoft.Extensions.Logging;
@@ -34,8 +35,9 @@ public sealed class SetMaps : IDisposable
     public GpuTexture IdMap { get; }      // RGBA8 ID color, alpha = part index / 255
     public GpuTexture Coverage { get; }   // R16F 1 = covered texel, with mips (weights for the viewport map mips)
     public GpuTexture Bent { get; }       // RGBA16F baked bent normal (tangent space, -1..1)
-    internal string? BakedFor;
-    /// <summary>Model and size the bake belongs to. A different one means the maps are invalid and must be baked again.</summary>
+    /// <summary>Mesh maps were baked into this instance (they start neutral, see <see cref="MaterialEngine.StartBake"/>).</summary>
+    public bool Baked { get; internal set; }
+    /// <summary>Model the UV raster (position, normal, ids) belongs to.</summary>
     internal string? StructKey;
     /// <summary>The bake was cancelled before it finished: the maps are partly filled.</summary>
     public bool BakeIncomplete { get; internal set; }
@@ -68,7 +70,7 @@ public sealed class SetMaps : IDisposable
         Bent = new(gpu, Format.R16G16B16A16_Float, size, name + " Bent Normal");
     }
 
-    public MaterialMaps Maps => new(Color.Srv, Material.Srv, FinalNormal.Srv, Emission.Srv, Height.Srv, Bake.Srv, Thickness.Srv, IdMap.Srv, Bent.Srv);
+    public MaterialMaps Maps => new(Color.Srv, Material.Srv, FinalNormal.Srv, Emission.Srv, Height.Srv, Bake.Srv, Thickness.Srv, IdMap.Srv, Bent.Srv, BakedNormal.Srv);
 
     public void Dispose()
     {
@@ -83,7 +85,7 @@ public sealed class SetMaps : IDisposable
 public sealed unsafe partial class MaterialEngine : IDisposable
 {
     const uint NoTexture = uint.MaxValue;
-    const int MaxDepth = 4;
+    static readonly int MaxDepth = AppConfig.Limits.Layers.MaxDepth;
     readonly GpuDevice _gpu;
     readonly ShaderLibrary _shaders;
     readonly ILogger _log;
@@ -113,7 +115,7 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         if (_model?.Source == model) return;
         _gpu.Queue.Flush();
         CancelStroke();
-        DropBakeJobs(_ => true);
+        CancelBake();
         foreach (var e in _islands.Values) { _gpu.Bindless.Free(e.Srv); e.Buffer.Dispose(); }
         _islands.Clear();
         _scene?.Dispose(); _model?.Dispose();
@@ -124,19 +126,12 @@ public sealed unsafe partial class MaterialEngine : IDisposable
             _model.Parts.Count, model.Parts.Sum(p => p.Indices.Length / 3), sw.Elapsed.TotalMilliseconds);
     }
 
-    /// <summary>Maps of a set, created and baked on demand, composited if the stack changed. Null without a model.</summary>
+    /// <summary>Maps of a set, created on demand, composited if the stack changed. Null without a model. Never bakes: see <see cref="StartBake"/>.</summary>
     public SetMaps? Update(TextureSet set, bool finishBake = false)
     {
         if (_model == null) return null;
-        BuildPipelines();
-        if (!_sets.TryGetValue(set, out var maps) || maps.Size != set.Resolution)
-        {
-            if (maps != null) { _gpu.Queue.Flush(); var old = maps; DropBakeJobs(j => j.Maps == old); maps.Dispose(); }
-            maps = _sets[set] = new SetMaps(_gpu, set.Resolution, set.Name);
-        }
-        // Baking is a process of its own (see MaterialEngine.BakeJob.cs): only a missing, outdated (model, size, shader) or requested bake starts one.
-        if (!HoldBake && (maps.BakedFor == null || maps.StructKey != StructKey() || maps.ShaderStamp != _stamp)) QueueBake(set, maps);
-        if (IsQueued(maps))
+        var maps = Ensure(set);
+        if (IsBaking)
         {
             if (!finishBake) return maps; // the viewport shows the maps while they fill up
             FinishBake();
@@ -152,6 +147,28 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         return maps;
     }
 
+    /// <summary>The set's maps with a current UV raster. New maps have neutral mesh maps until they are baked.</summary>
+    SetMaps Ensure(TextureSet set)
+    {
+        BuildPipelines();
+        if (!_sets.TryGetValue(set, out var maps) || maps.Size != set.Resolution)
+        {
+            if (maps != null) { _gpu.Queue.Flush(); CancelBake(); maps.Dispose(); }
+            maps = _sets[set] = new SetMaps(_gpu, set.Resolution, set.Name);
+        }
+        var model = maps.StructKey != StructKey();
+        if (model || maps.ShaderStamp != _stamp)
+        {
+            RasterStep(set, maps);
+            BuildNearest(maps);
+            if (model) ResetMeshMaps(maps);
+            maps.StructKey = StructKey();
+            maps.ShaderStamp = _stamp;
+            maps.CompositedSignature = -1;
+        }
+        return maps;
+    }
+
     public SetMaps? Peek(TextureSet set) => _sets.GetValueOrDefault(set);
 
     /// <summary>Drops GPU maps of sets that are no longer in the project.</summary>
@@ -161,9 +178,8 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         foreach (var s in _sets.Keys.Where(s => !keep.Contains(s)).ToList())
         {
             _gpu.Queue.Flush();
-            var gone = _sets[s];
-            DropBakeJobs(j => j.Maps == gone);
-            gone.Dispose();
+            CancelBake();
+            _sets[s].Dispose();
             _sets.Remove(s);
         }
     }
@@ -255,37 +271,6 @@ public sealed unsafe partial class MaterialEngine : IDisposable
 
     // ---------- Bakes ----------
 
-    /// <summary>Steps of one set's attribute bake, one GPU submit each. Yields the finished fraction (0..1) after every step.</summary>
-    IEnumerable<float> BakeSteps(TextureSet set, SetMaps maps)
-    {
-        var sw = Stopwatch.StartNew();
-        var size = maps.Size;
-        var (bmin, bmax) = _model!.Source.Bounds();
-        var diag = Math.Max((bmax - bmin).Length(), 1e-4f);
-        RasterStep(set, maps);
-        yield return 0.05f;
-        BuildNearest(maps);
-        yield return 0.1f;
-
-        // Ray traced mesh maps (from the high poly when set, else from the low poly itself), in row bands (TDR safety, progress).
-        var scene = HighPolyScene() ?? _scene;
-        var samples = Bake.AoSamples;
-        if (scene != null)
-        {
-            var band = Math.Max(32, 1 << 20 / size / Math.Max(1, samples / 16));
-            for (var row = 0; row < size; row += band)
-            {
-                RayBandStep(maps, scene, scene != _scene, diag, samples, row, Math.Min(band, size - row));
-                yield return 0.1f + 0.75f * Math.Min(size, row + band) / size;
-            }
-            Denoise(maps, diag);
-            yield return 0.95f;
-            NormalizeCurvature(maps);
-        }
-        _log.LogInformation("Baked {Set} at {Size}: position, normal, AO ({Samples} rays), curvature (gain {Gain:0.0}) in {Ms:0} ms", set.Name, size, samples, maps.CurvatureGain, sw.Elapsed.TotalMilliseconds);
-        yield return 1f;
-    }
-
     /// <summary>UV raster of position, normal, tangent and triangle ids, then dilation of the border texels.</summary>
     void RasterStep(TextureSet set, SetMaps maps)
     {
@@ -349,11 +334,31 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         }
     }
 
-    /// <summary>Ray traced normal, height, AO, bent normal, curvature, thickness and ID for a band of rows.</summary>
-    void RayBandStep(SetMaps maps, RayScene scene, bool high, float diag, int samples, int start, int rows)
+    /// <summary>Rows per dispatch: small enough for the TDR limit and a moving progress bar.</summary>
+    int BandRows(MeshMap map, int size) => map is MeshMap.AmbientOcclusion or MeshMap.BentNormal or MeshMap.Thickness
+        ? Math.Max(32, AppConfig.Limits.Engine.AoBandPixels / size / Math.Max(1, Bake.AoSamples / 16))
+        : Math.Max(64, AppConfig.Limits.Engine.BakeBandPixels / size);
+
+    /// <summary>One mesh map for a band of rows.</summary>
+    void RayBandStep(SetMaps maps, RayScene scene, bool high, MeshMap map, int start, int rows)
+    {
+        var (bmin, bmax) = _model!.Source.Bounds();
+        var diag = Math.Max((bmax - bmin).Length(), 1e-4f);
+        MeshMapDispatch(maps, (uint)map, scene.TlasSrv, scene.TableSrv, high, diag, start, rows);
+    }
+
+    /// <summary>Writes the neutral value of every mesh map (white AO, flat normal and curvature).</summary>
+    void ResetMeshMaps(SetMaps maps)
+    {
+        MeshMapDispatch(maps, 7, 0, 0, false, 1, 0, maps.Size);
+        maps.Baked = false;
+        maps.BakeIncomplete = false;
+        maps.CurvatureGain = 1;
+    }
+
+    void MeshMapDispatch(SetMaps maps, uint mode, uint tlas, uint table, bool high, float diag, int start, int rows)
     {
         var size = maps.Size;
-        var aoDist = diag * Bake.AoDistance;
         var flags = (Bake.AoUniform ? 1u : 0u) | (Bake.IgnoreBackfaces ? 2u : 0u);
         Upload.OneShot(_gpu, list =>
         {
@@ -362,41 +367,40 @@ public sealed unsafe partial class MaterialEngine : IDisposable
             list.SetPipelineState(_bakeHigh);
             var k = stackalloc uint[24];
             var f = (float*)k;
-            k[0] = maps.Position.Srv; k[1] = maps.Normal.Srv; k[2] = maps.Tangent.Srv; k[3] = scene.TlasSrv;
-            k[4] = scene.TableSrv; k[5] = maps.BakedNormal.Uav; k[6] = maps.Bake.Uav; k[7] = maps.Thickness.Uav;
+            k[0] = maps.Position.Srv; k[1] = maps.Normal.Srv; k[2] = maps.Tangent.Srv; k[3] = tlas;
+            k[4] = table; k[5] = maps.BakedNormal.Uav; k[6] = maps.Bake.Uav; k[7] = maps.Thickness.Uav;
             k[8] = maps.IdMap.Uav; k[9] = (uint)size; k[10] = (uint)start; k[11] = (uint)rows;
             f[12] = high ? diag * HighPoly!.Front : diag * 1e-3f; f[13] = high ? diag * HighPoly!.Rear : diag * 1e-3f;
-            f[14] = aoDist; k[15] = (uint)samples; f[16] = diag * Bake.CurvatureRadius; f[17] = diag * Bake.AoBias; k[18] = 1234; k[19] = high ? 0u : 1u;
-            k[20] = maps.Bent.Uav; k[21] = flags; k[22] = 0; k[23] = 0;
+            f[14] = diag * Bake.AoDistance; k[15] = (uint)Bake.AoSamples; f[16] = diag * Bake.CurvatureRadius; f[17] = diag * Bake.AoBias; k[18] = 1234; k[19] = high ? 0u : 1u;
+            k[20] = maps.Bent.Uav; k[21] = flags; k[22] = mode; k[23] = 0;
             list.SetComputeRoot32BitConstants(0, 24, k, 0);
             list.Dispatch((uint)(size + 7) / 8, (k[11] + 7) / 8, 1);
             foreach (var t in new[] { maps.BakedNormal, maps.Bake, maps.Thickness, maps.IdMap, maps.Bent }) t.ToSrv(list);
         });
     }
 
-    /// <summary>Bilateral blur of AO, curvature and thickness (Smooth passes). It stops at UV island borders because it weighs by world distance.</summary>
-    void Denoise(SetMaps maps, float diag)
+    /// <summary>Bilateral blur of AO+curvature or thickness (Smooth passes). It stops at UV island borders because it weighs by world distance.</summary>
+    void Denoise(SetMaps maps, bool thickness)
     {
         if (Bake.Smooth <= 0) return;
         var size = maps.Size;
-        using var tempBake = new GpuTexture(_gpu, Format.R16G16_Float, size, "Denoise AO+Curvature");
-        using var tempThick = new GpuTexture(_gpu, Format.R16_Float, size, "Denoise Thickness");
+        var target = thickness ? maps.Thickness : maps.Bake;
+        var pso = thickness ? _denoise1 : _denoise2;
+        using var temp = new GpuTexture(_gpu, thickness ? Format.R16_Float : Format.R16G16_Float, size, "Denoise");
+        var (bmin, bmax) = _model!.Source.Bounds();
+        var diag = Math.Max((bmax - bmin).Length(), 1e-4f);
         var sigma = BitConverter.SingleToUInt32Bits(diag * 0.003f);
         Upload.OneShot(_gpu, list =>
         {
             list.SetComputeRootSignature(_rs);
-            void Blur(ID3D12PipelineState? pso, GpuTexture from, GpuTexture to)
+            void Blur(GpuTexture from, GpuTexture to)
             {
                 from.ToSrv(list); to.ToUav(list);
                 list.SetPipelineState(pso);
                 Dispatch(list, size, maps.Position.Srv, from.Srv, to.Uav, (uint)size, sigma, 0, 0, 0);
             }
-            for (var i = 0; i < Bake.Smooth; i++)
-            {
-                Blur(_denoise2, maps.Bake, tempBake); Blur(_denoise2, tempBake, maps.Bake);
-                Blur(_denoise1, maps.Thickness, tempThick); Blur(_denoise1, tempThick, maps.Thickness);
-            }
-            maps.Bake.ToSrv(list); maps.Thickness.ToSrv(list);
+            for (var i = 0; i < Bake.Smooth; i++) { Blur(target, temp); Blur(temp, target); }
+            target.ToSrv(list);
         });
     }
 
@@ -788,8 +792,6 @@ public sealed class BakeSettings
     public float CurvatureGain { get; set; }
     /// <summary>Denoise passes over AO, curvature and thickness.</summary>
     public int Smooth { get; set; } = 1;
-    /// <summary>Show a quick 8-ray preview first, then bake the full quality.</summary>
-    public bool Progressive { get; set; } = true;
     /// <summary>Height range ±1 in model diagonals (0.004 = 0.4% of the model size).</summary>
     public float HeightDepth { get; set; } = 0.004f;
 }

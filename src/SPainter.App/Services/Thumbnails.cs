@@ -1,3 +1,4 @@
+using SPainter.Core.Config;
 using System.IO.Hashing;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -21,7 +22,7 @@ namespace SPainter.App.Services;
 /// </summary>
 public static class Thumbnails
 {
-    public const int Size = 128;
+    public static int Size { get; } = AppConfig.Limits.Images.ThumbnailSize;
     static readonly string Cache = Path.Combine(AppServices.DataDir, "thumbs");
     static MaterialPreview? _preview;
 

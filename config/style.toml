@@ -1,0 +1,59 @@
+# Größen, Abstände, Rundungen, Bewegung. Alle Größen in px, Zeiten in ms.
+# Abstände: "x" | "x,y" | "links,oben,rechts,unten".
+
+[font]
+small = 11                         # Nebentext, Überschriften. 8 bis 24
+body  = 12                         # Grundschrift. 8 bis 24
+menu  = 13                         # Menüs. 8 bis 24
+title = 13                         # Dialog-Überschriften. 8 bis 32
+
+[size]
+menu-bar      = 30                 # Höhe der Menüleiste. 20 bis 60
+input         = 28                 # Höhe Eingabefeld. 16 bis 48
+input-compact = 26                 # Höhe kleines Eingabefeld. 16 bis 48
+item          = 32                 # Zeile in Menüs und Listen. 20 bis 48
+row           = 26                 # Mindesthöhe einer Listenzeile. 16 bis 48
+progress      = 6                  # Dicke des Fortschrittsbalkens. 2 bis 24
+label-column  = 96                 # Breite der Beschriftung links vom Feld. 48 bis 240
+value-column  = 56                 # Breite des Zahlenfelds neben Reglern. 32 bis 160
+swatch        = 22                 # Farbfeld. 12 bis 48
+card-width    = 260                # Bake-Karte. 160 bis 600
+
+[button]
+small-height  = 26                 # 16 bis 64
+height        = 32                 # 16 bis 64
+big-height    = 38                 # 16 bis 64
+small-font    = 11                 # 8 bis 24
+font          = 12                 # 8 bis 24
+big-font      = 13                 # 8 bis 24
+small-icon    = 12                 # 8 bis 32
+icon          = 14                 # 8 bis 32
+big-icon      = 16                 # 8 bis 32
+small-padding = 10                 # Abstand links und rechts. 0 bis 48
+padding       = 14                 # 0 bis 48
+big-padding   = 18                 # 0 bis 48
+radius        = 4                  # 0 bis 16
+
+[radius]
+control  = 3                       # Felder, Listen. 0 bis 16
+card     = 6                       # Karten, Tooltips, Kontextmenü. 0 bis 16
+check    = 5                       # Checkbox. 0 bis 16
+progress = 3                       # Fortschrittsbalken. 0 bis 16
+
+[space]
+row       = "0,3"                  # Luft in einer Einstellungs-Zeile
+tooltip   = "12,9"                 # Innenabstand Tooltip
+card      = "14,12"                # Innenabstand Bake-Karte
+overlay   = "6,4"                  # Innenabstand Karten über der 3D-Ansicht
+footer    = "16,12"                # Fußzeile der Dialoge
+tab       = "14,6"                 # Reiter in den Settings
+compact   = "6,3"                  # Innenabstand kleines Eingabefeld
+scrollbar = "0,0,16,0"             # Platz neben der Scrollleiste
+panel     = "10,6,16,6"            # Innenabstand der Seiten-Panels (rechts = Platz für die Scrollleiste)
+
+[motion]
+hover-ms      = 140                # Farbwechsel bei Maus darüber. 0 bis 1000
+press-ms      = 120                # Eindrücken eines Buttons. 0 bis 1000
+tooltip-ms    = 160                # Tooltip einblenden. 0 bis 1000
+popup-fade-ms = 140                # Aufklappliste einblenden. 0 bis 1000
+popup-move-ms = 170                # Aufklappliste hineinschieben. 0 bis 1000

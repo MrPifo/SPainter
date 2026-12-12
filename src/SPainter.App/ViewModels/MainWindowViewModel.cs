@@ -1,3 +1,4 @@
+using SPainter.App.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Dock.Model.Core;
@@ -38,8 +39,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     void Refresh()
     {
-        UndoTip = _session.Bus.UndoLabel is { } u ? $"Undo {u} (Ctrl+Z)" : "Nothing to undo";
-        RedoTip = _session.Bus.RedoLabel is { } r ? $"Redo {r} (Ctrl+Y)" : "Nothing to redo";
+        UndoTip = _session.Bus.UndoLabel is { } u ? $"Undo {u} ({Shortcuts.Display(Shortcuts.GestureText("edit.undo"))})" : "Nothing to undo";
+        RedoTip = _session.Bus.RedoLabel is { } r ? $"Redo {r} ({Shortcuts.Display(Shortcuts.GestureText("edit.redo"))})" : "Nothing to redo";
         UndoCommand.NotifyCanExecuteChanged();
         RedoCommand.NotifyCanExecuteChanged();
     }

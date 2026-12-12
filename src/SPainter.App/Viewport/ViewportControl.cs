@@ -1,3 +1,4 @@
+using SPainter.Core.Config;
 using Avalonia.Threading;
 using System.Diagnostics;
 using System.Text;
@@ -20,7 +21,7 @@ namespace SPainter.App.Viewport;
 /// 3D viewport. D3D12 renders into D3D11 keyed-mutex textures that Avalonia's compositor imports (zero copy, Spike S1).
 /// Renders only on demand: camera, document or settings change, resize, shader reload.
 /// </summary>
-public sealed partial class ViewportControl : Control
+public sealed partial class ViewportControl : Control, IShortcutHandler
 {
     public static readonly StyledProperty<EditorSession?> SessionProperty = AvaloniaProperty.Register<ViewportControl, EditorSession?>(nameof(Session));
     public EditorSession? Session { get => GetValue(SessionProperty); set => SetValue(SessionProperty, value); }
@@ -48,7 +49,7 @@ public sealed partial class ViewportControl : Control
     double _cpuMs, _cpuLast;
     PixelSize _size;
 
-    enum PointerAction { None, Orbit, Pan, Zoom }
+    enum PointerAction { None, Orbit, Pan }
 
     sealed class Slot(SharedImage image)
     {
@@ -270,28 +271,22 @@ public sealed partial class ViewportControl : Control
         return sb.ToString();
     }
 
-    // --- Input: orbit / pan / zoom ---
+    // --- Input: left = tools only, middle = move, right = orbit, wheel = zoom ---
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
         Focus();
-        if (PaintPressed(e)) return;
+        if (_action != PointerAction.None || PaintPressed(e)) return;
         var p = e.GetCurrentPoint(this).Properties;
-        var alt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
-        var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
-        var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
-        var navLeft = p.IsLeftButtonPressed && (!PaintToolActive || alt);
-        // Double-click: new pivot at the surface under the cursor (eased).
-        if (navLeft && e.ClickCount == 2 && !Is2D && _renderer != null && _gpu != null)
+        // Double right click: new anchor point (orbit pivot) on the surface under the cursor (eased).
+        if (p.IsRightButtonPressed && e.ClickCount == 2 && !Is2D && _renderer != null && _gpu != null)
         {
             if (PickAt(ToPixels(e.GetPosition(this))) is { Hit: true } hit) { _renderer.Camera.FocusOn(hit.Position); RequestFrame(); }
             return;
         }
-        // Middle: orbit, Shift = pan, Ctrl = zoom (Blender style). In 2D the middle button pans.
-        _action = p.IsMiddleButtonPressed ? (shift || Is2D ? PointerAction.Pan : ctrl ? PointerAction.Zoom : PointerAction.Orbit)
-            : p.IsRightButtonPressed && alt ? PointerAction.Zoom
-            : navLeft ? (shift ? PointerAction.Pan : PointerAction.Orbit) : PointerAction.None;
+        // The 2D view cannot orbit: both buttons move it.
+        _action = p.IsMiddleButtonPressed ? PointerAction.Pan : p.IsRightButtonPressed ? (Is2D ? PointerAction.Pan : PointerAction.Orbit) : PointerAction.None;
         if (_action == PointerAction.None) return;
         _lastPointer = e.GetPosition(this);
         e.Pointer.Capture(this);
@@ -310,16 +305,14 @@ public sealed partial class ViewportControl : Control
         if (Is2D)
         {
             var hpx = (float)Bounds.Height;
-            if (_action == PointerAction.Zoom) Settings.UvZoom = Math.Clamp(Settings.UvZoom * MathF.Exp((float)(d.X - d.Y) * 0.005f), 0.05f, 200);
-            else Settings.UvPan -= new System.Numerics.Vector2((float)d.X, -(float)d.Y) / (hpx * Settings.UvZoom);
+            Settings.UvPan -= new System.Numerics.Vector2((float)d.X, -(float)d.Y) / (hpx * Settings.UvZoom);
             return;
         }
         var cam = _renderer.Camera;
         switch (_action)
         {
-            case PointerAction.Orbit: cam.Orbit((float)d.X * 0.008f, (float)d.Y * 0.008f); break;
+            case PointerAction.Orbit: cam.Orbit((float)d.X * AppConfig.Behavior.Camera.OrbitSpeed, (float)d.Y * AppConfig.Behavior.Camera.OrbitSpeed); break;
             case PointerAction.Pan: cam.Pan((float)(d.X / Bounds.Height), (float)(d.Y / Bounds.Height)); break;
-            case PointerAction.Zoom: cam.Zoom(MathF.Exp((float)(d.X - d.Y) * 0.005f)); break;
         }
     }
 
@@ -347,25 +340,28 @@ public sealed partial class ViewportControl : Control
             // Zoom around the cursor.
             var px = ToPixels(e.GetPosition(this));
             var before = ScreenToUv(px);
-            Settings.UvZoom = Math.Clamp(Settings.UvZoom * MathF.Pow(1.15f, (float)e.Delta.Y), 0.05f, 200);
+            Settings.UvZoom = Math.Clamp(Settings.UvZoom * MathF.Pow(AppConfig.Behavior.View2d.ZoomStep, (float)e.Delta.Y), AppConfig.Behavior.View2d.MinZoom, AppConfig.Behavior.View2d.MaxZoom);
             Settings.UvPan += before - ScreenToUv(px);
             RequestFrame();
             return;
         }
-        _renderer?.Camera.Zoom(MathF.Pow(0.88f, (float)e.Delta.Y));
+        _renderer?.Camera.Zoom(MathF.Pow(AppConfig.Behavior.Camera.ZoomStep, (float)e.Delta.Y));
         RequestFrame();
     }
 
+    public IReadOnlyList<string> ShortcutIds { get; } = ["view.frame"];
+    public void RunShortcut(string id)
+    {
+        if (_renderer == null) return;
+        FrameModel();
+        RequestFrame();
+    }
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (PaintKey(e)) { e.Handled = true; return; }
-        if (Shortcuts.Matches("view.frame", e) && _renderer != null)
-        {
-            FrameModel();
-            RequestFrame();
-            e.Handled = true;
-        }
+        if (Shortcuts.Find(this, e) is not { } id) return;
+        RunShortcut(id);
+        e.Handled = true;
     }
 
     public OrbitCamera? Camera => _renderer?.Camera;
@@ -379,7 +375,7 @@ public sealed partial class ViewportControl : Control
         _renderer.UvPosition = maps?.Position.Srv ?? MaterialMaps.None;
         var draws = _renderer.Draws.Where(d => d.Range.Material.Equals(set.Name, StringComparison.OrdinalIgnoreCase)).ToList();
         // Dense meshes: the wireframe would hide the map.
-        _renderer.UvDraws = draws.Sum(d => d.Range.IndexCount / 3) > 60000 ? [] : draws;
+        _renderer.UvDraws = draws.Sum(d => d.Range.IndexCount / 3) > AppConfig.Behavior.View2d.WireframeMaxTriangles ? [] : draws;
     }
 
     /// <summary>Viewport pixel to UV (v up) in the 2D view.</summary>
@@ -410,10 +406,10 @@ public sealed partial class ViewportControl : Control
     public void FrameModel()
     {
         if (_renderer == null || Session == null) return;
-        if (Is2D) { Settings.UvPan = new(0.5f, 0.5f); Settings.UvZoom = 0.9f; return; }
+        if (Is2D) { Settings.UvPan = new(0.5f, 0.5f); Settings.UvZoom = AppConfig.Behavior.View2d.StartZoom; return; }
         var (min, max) = Session.Project.Mesh.Model.Bounds();
         var radius = MathF.Max((max - min).Length() * 0.5f, 0.01f);
         _renderer.Camera.Target = (min + max) * 0.5f;
-        _renderer.Camera.Distance = radius / MathF.Tan(_renderer.Camera.FovY * 0.5f) * 1.15f;
+        _renderer.Camera.Distance = radius / MathF.Tan(_renderer.Camera.FovY * 0.5f) * AppConfig.Behavior.Camera.FrameMargin;
     }
 }

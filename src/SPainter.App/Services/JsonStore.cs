@@ -1,3 +1,4 @@
+using SPainter.Core.Config;
 using System.Text.Json;
 using Avalonia.Threading;
 
@@ -11,7 +12,7 @@ public sealed class JsonStore<T> where T : class, new()
 {
     static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
     readonly string _file;
-    readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(AppConfig.Behavior.App.SaveDelayMs) };
     T? _value;
 
     public JsonStore(string fileName)

@@ -1,3 +1,4 @@
+using SPainter.Core.Config;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Threading;
@@ -5,13 +6,14 @@ using SPainter.App.Controls;
 using SPainter.App.Services;
 using SPainter.App.ViewModels;
 using SPainter.Application.Library;
+using SPainter.Engine;
 using SPainter.Rendering;
 
 namespace SPainter.App.Views;
 
 public partial class ViewportView : UserControl
 {
-    readonly DispatcherTimer _perfTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    readonly DispatcherTimer _perfTimer = new() { Interval = TimeSpan.FromMilliseconds(AppConfig.Behavior.App.StatsRefreshMs) };
 
     public ViewportView()
     {
@@ -46,13 +48,18 @@ public partial class ViewportView : UserControl
         };
         ViewBox.SelectionChanged += (_, _) => Viewport.Edit(s => s.View = Enum.Parse<ViewMode>((string)ViewBox.SelectedItem!));
         AppServices.ViewRequested += m => Dispatcher.UIThread.Post(() => ViewBox.SelectedItem = m.ToString());
-        // During a bake the views show the baked result, afterwards they return to what the user had chosen.
+        // During a bake the views follow the map that is baking, afterwards they return to what the user had chosen.
         object? beforeBake = null;
+        void ShowBakingMap()
+        {
+            if (AppServices.Gpu?.Engine is { IsBaking: true } engine) ViewBox.SelectedItem = ViewOf(engine.CurrentMap).ToString();
+        }
         AppServices.BakeActiveChanged += active => Dispatcher.UIThread.Post(() =>
         {
-            if (active) { beforeBake = ViewBox.SelectedItem; ViewBox.SelectedItem = nameof(ViewMode.AmbientOcclusion); }
+            if (active) { beforeBake = ViewBox.SelectedItem; ShowBakingMap(); }
             else if (beforeBake != null) { ViewBox.SelectedItem = beforeBake; beforeBake = null; }
         });
+        AppServices.BakeProgressChanged += () => Dispatcher.UIThread.Post(ShowBakingMap);
         ExposureSlider.ValueChanged += (_, e) => { Viewport.Edit(s => s.Exposure = (float)e.NewValue); ViewportPrefs.Change(p => p.Exposure = (float)e.NewValue); };
         SunRotSlider.ValueChanged += (_, e) => { Viewport.Edit(s => s.SunAzimuth = (float)e.NewValue); ViewportPrefs.Change(p => p.SunAzimuth = (float)e.NewValue); };
         SunToggle.PropertyChanged += (_, e) =>
@@ -87,6 +94,12 @@ public partial class ViewportView : UserControl
             if (PerfPanel.IsVisible) PerfText.Text = Viewport.PerfReport();
         };
     }
+
+    static ViewMode ViewOf(MeshMap map) => map switch
+    {
+        MeshMap.Normal => ViewMode.BakedNormal, MeshMap.Height => ViewMode.BakedHeight, MeshMap.AmbientOcclusion => ViewMode.AmbientOcclusion,
+        MeshMap.BentNormal => ViewMode.BentNormal, MeshMap.Curvature => ViewMode.Curvature, MeshMap.Thickness => ViewMode.Thickness, _ => ViewMode.Id,
+    };
 
     /// <summary>Puts the saved look into the controls and the viewport (before the change handlers are attached).</summary>
     void ApplyPrefs(ViewportPrefs p)

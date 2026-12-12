@@ -1,3 +1,4 @@
+using SPainter.Core.Config;
 using System.Numerics;
 using SPainter.Rendering;
 using Vortice.Direct3D12;
@@ -7,7 +8,7 @@ namespace SPainter.Engine;
 
 public sealed unsafe partial class MaterialEngine
 {
-    const int GroundSize = 512, GroundSamples = 96;
+    static readonly int GroundSize = AppConfig.Limits.Ground.Size, GroundSamples = AppConfig.Limits.Ground.Samples;
     GpuTexture? _groundTex;
     object? _groundModel;
     Vector4 _groundKey;
@@ -38,12 +39,12 @@ public sealed unsafe partial class MaterialEngine
             list.SetPipelineState(_ground);
             var k = stackalloc uint[16];
             var f = (float*)k;
-            k[0] = scene.TlasSrv; k[1] = _groundTex.Uav; k[2] = GroundSize; k[3] = GroundSamples;
+            k[0] = scene.TlasSrv; k[1] = _groundTex.Uav; k[2] = (uint)GroundSize; k[3] = (uint)GroundSamples;
             f[4] = center.X; f[5] = center.Z; f[6] = extent; f[7] = bmin.Y;
             f[8] = toSun.X; f[9] = toSun.Y; f[10] = toSun.Z; f[11] = softness;
             f[12] = size.Length() * 0.35f;
             list.SetComputeRoot32BitConstants(0, 16, k, 0);
-            list.Dispatch(GroundSize / 8, GroundSize / 8, 1);
+            list.Dispatch((uint)GroundSize / 8, (uint)GroundSize / 8, 1);
             _groundTex.ToSrv(list);
         });
         _groundModel = _model;

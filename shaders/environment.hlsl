@@ -45,7 +45,8 @@ void CSPrefilter(uint3 id : SV_DispatchThreadID)
     float3 N = CubeDir(id.z, (id.xy + 0.5) / E.Size);
     if (E.Roughness <= 0) { dst[id] = src.SampleLevel(LinearClamp, N, 0); return; }
     float a = E.Roughness * E.Roughness;
-    float srcTexel = 4 * PI / (6 * 512.0 * 512.0);
+    float cubeSize = float(1u << (E.MipCount - 1)); // MipCount of the source cube
+    float srcTexel = 4 * PI / (6 * cubeSize * cubeSize);
     float3 sum = 0; float w = 0;
     for (uint i = 0; i < E.SampleCount; i++)
     {

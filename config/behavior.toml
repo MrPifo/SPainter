@@ -1,0 +1,33 @@
+# Bediengefühl. Änderung: App neu starten (Release: neu bauen).
+
+[camera]
+orbit-speed    = 0.008             # Drehen pro Pixel Mausweg (Bogenmaß). 0.001 bis 0.05
+zoom-step      = 0.88              # Abstand pro Mausrad-Schritt. Kleiner = schneller. 0.5 bis 0.99
+field-of-view  = 0.75              # Sichtwinkel senkrecht (Bogenmaß, 0.75 = 43°). 0.2 bis 2.0
+smoothing      = 14.0              # Wie direkt die Kamera folgt. Höher = direkter. 2 bis 100
+pitch-limit    = 1.5               # Größter Blickwinkel nach oben und unten (Bogenmaß). 0.5 bis 1.55
+min-distance   = 0.05              # Näher geht nicht. 0.001 bis 1
+max-distance   = 200.0             # Weiter geht nicht. 10 bis 10000
+frame-margin   = 1.15              # Rand beim "Frame Model". 1 bis 3
+start-yaw      = 0.6               # Startblick seitlich (Bogenmaß). -6.3 bis 6.3
+start-pitch    = 0.25              # Startblick von oben (Bogenmaß). -1.5 bis 1.5
+start-distance = 3.2               # Startabstand. 0.1 bis 100
+
+[view2d]
+zoom-step             = 1.15       # Zoom pro Mausrad-Schritt. 1.01 bis 2
+min-zoom              = 0.05       # 0.001 bis 1
+max-zoom              = 200.0      # 2 bis 10000
+start-zoom            = 0.9        # 1 = das UV-Quadrat füllt die Höhe. 0.1 bis 4
+wireframe-max-triangles = 60000    # Darüber kein Drahtgitter in der 2D-Ansicht. 0 bis 10000000
+
+[bake]
+map-pause-ms  = 100                # Pause zwischen zwei Maps. 0 bis 5000
+hint-delay-ms = 400                # Verzögerung, bis der Bake-Hinweis neu geprüft wird. 50 bis 5000
+
+[app]
+recent-files     = 12              # Einträge in "Zuletzt geöffnet". 0 bis 50
+autosave-minutes = 2               # 1 bis 60
+save-delay-ms    = 500             # Warten, bevor Einstellungen gespeichert werden. 100 bis 5000
+hint-refresh-ms  = 500             # Takt für Hinweise im Hauptfenster. 100 bis 5000
+stats-refresh-ms = 500             # Takt der Leistungsanzeige. 100 bis 5000
+confirm-icon-ms  = 1200            # So lange bleibt der grüne Haken am Button. 200 bis 10000

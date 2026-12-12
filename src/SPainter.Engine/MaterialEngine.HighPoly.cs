@@ -9,7 +9,7 @@ public sealed partial class MaterialEngine
     GpuModel? _highModel;
     RayScene? _highScene;
 
-    /// <summary>Set to bake from a high poly; null bakes from the low poly. Changing it re-bakes all sets.</summary>
+    /// <summary>Set to bake from a high poly; null bakes from the low poly. Takes effect with the next bake.</summary>
     public HighPolyBake? HighPoly
     {
         get => _highPoly;
@@ -36,12 +36,6 @@ public sealed partial class MaterialEngine
         }
         return _highScene;
     }
-
-    /// <summary>Identity of what the attribute bake depends on (model, high poly, settings).</summary>
-    string BakeKey() => $"{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(_model!.Source)}|{(_highPoly == null ? "low" : $"{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(_highPoly.Model)}|{_highPoly.Front}|{_highPoly.Rear}|{_highPoly.AoSamples}|{_highPoly.AoDistance}")}|{Bake.AoSamples}|{Bake.AoDistance}|{Bake.CurvatureRadius}|{Bake.AoBias}|{Bake.AoUniform}|{Bake.IgnoreBackfaces}|{Bake.CurvatureGain}|{Bake.Smooth}";
-
-    /// <summary>Forces a new attribute bake of every set on the next update.</summary>
-    public void Rebake() { foreach (var m in _sets.Values) m.BakedFor = null; }
 
     void DisposeHighPoly() { _highScene?.Dispose(); _highModel?.Dispose(); }
 }

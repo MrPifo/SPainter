@@ -1,3 +1,4 @@
+using SPainter.Core.Config;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using SPainter.Core.Parameters;
@@ -19,7 +20,7 @@ public sealed unsafe partial class MaterialEngine
         public uint Projection; public float Tiling, Sharpness, NormalStrength, OpacityValue; public uint NormalFlipY; public float Pad0, Pad1;
     }
 
-    const int FillSlots = 512;
+    static readonly int FillSlots = AppConfig.Limits.Engine.FillSlots;
     readonly Dictionary<string, ImageTexture?> _images = new(StringComparer.OrdinalIgnoreCase);
     UploadBuffer? _fillExtra;
     uint _fillExtraSrv = uint.MaxValue;

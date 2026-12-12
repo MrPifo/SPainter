@@ -3,118 +3,121 @@ using SPainter.Core.Document;
 
 namespace SPainter.Engine;
 
+/// <summary>The mesh maps of a bake, in bake order. The values are the shader's bake modes (bake_high.hlsl).</summary>
+public enum MeshMap { Normal, Height, AmbientOcclusion, BentNormal, Curvature, Thickness, Id }
+
 /// <summary>
-/// The bake as a process: sets are queued, the app calls <see cref="PumpBake"/> (one GPU step per call) and shows the progress.
-/// Nothing bakes by itself when settings change: the app starts a bake on purpose (<see cref="Rebake"/>). Only maps that
-/// do not exist yet, or belong to another model or shader, are queued automatically.
+/// The bake as a process: <see cref="StartBake"/> queues it, the app calls <see cref="PumpBake"/> (one GPU step per call) and shows
+/// the progress of every map. It is the only thing that bakes: nothing starts by itself (not on open, not on a resolution change).
 /// </summary>
 public sealed partial class MaterialEngine
 {
-    sealed class BakeJob(TextureSet set, SetMaps maps)
-    {
-        public TextureSet Set { get; } = set;
-        public SetMaps Maps { get; } = maps;
-        public IEnumerator<float>? Steps;
-        public float Progress;
-    }
+    static readonly MeshMap[] Maps = Enum.GetValues<MeshMap>();
+    readonly float[] _mapProgress = new float[Enum.GetValues<MeshMap>().Length];
+    IEnumerator<bool>? _bake;
+    List<(TextureSet Set, SetMaps Maps)> _baking = [];
 
-    readonly Queue<BakeJob> _bakeQueue = [];
-    BakeJob? _bakeJob;
-    int _bakeTotal, _bakeDone;
+    /// <summary>A bake is running.</summary>
+    public bool IsBaking => _bake != null;
 
-    /// <summary>While true no bake starts (the high poly is still loading).</summary>
-    public bool HoldBake { get; set; }
+    /// <summary>The map that is baking (or was finished last).</summary>
+    public MeshMap CurrentMap { get; private set; }
 
-    /// <summary>A bake is queued or running.</summary>
-    public bool IsBaking => _bakeJob != null || _bakeQueue.Count > 0;
+    /// <summary>0..1 per map (index = <see cref="MeshMap"/>), over all texture sets.</summary>
+    public IReadOnlyList<float> MapProgress => _mapProgress;
 
-    /// <summary>0..1 over all queued sets.</summary>
-    public float BakeProgress => _bakeTotal == 0 ? 0 : (_bakeDone + (_bakeJob?.Progress ?? 0)) / _bakeTotal;
-
-    /// <summary>Name of the set that is baking, or empty.</summary>
-    public string BakeLabel => (_bakeJob ?? _bakeQueue.FirstOrDefault())?.Set.Name ?? "";
-
-    /// <summary>Raised when a bake ends (done or cancelled).</summary>
-    public event Action? BakeFinished;
+    /// <summary>True right after the step that finished <see cref="CurrentMap"/> (the app pauses there).</summary>
+    public bool MapFinished { get; private set; }
 
     string StructKey() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(_model!.Source).ToString();
 
-    bool IsQueued(SetMaps maps) => _bakeJob?.Maps == maps || _bakeQueue.Any(j => j.Maps == maps);
-
-    void QueueBake(TextureSet set, SetMaps maps)
+    /// <summary>Queues a bake of all mesh maps of these sets. The old mesh maps are cleared first.</summary>
+    public void StartBake(IEnumerable<TextureSet> sets)
     {
-        if (IsQueued(maps)) return;
-        if (!IsBaking) { _bakeTotal = 0; _bakeDone = 0; }
-        _bakeQueue.Enqueue(new BakeJob(set, maps));
-        _bakeTotal++;
+        if (_model == null || IsBaking) return;
+        _baking = sets.Select(s => (s, Ensure(s))).ToList();
+        if (_baking.Count == 0) return;
+        foreach (var (_, maps) in _baking) ResetMeshMaps(maps);
+        Array.Clear(_mapProgress);
+        CurrentMap = MeshMap.Normal;
+        _bake = BakeSteps().GetEnumerator();
     }
 
-    /// <summary>One GPU step of the running bake. False when nothing is left to do.</summary>
+    /// <summary>Map after map, set after set, in row bands. Yields true when a map is done for all sets.</summary>
+    IEnumerable<bool> BakeSteps()
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var scene = HighPolyScene() ?? _scene;
+        if (scene == null) yield break;
+        foreach (var map in Maps)
+        {
+            CurrentMap = map;
+            for (var i = 0; i < _baking.Count; i++)
+            {
+                var (set, maps) = _baking[i];
+                var size = maps.Size;
+                var band = BandRows(map, size);
+                for (var row = 0; row < size; row += band)
+                {
+                    RayBandStep(maps, scene, scene != _scene, map, row, Math.Min(band, size - row));
+                    _mapProgress[(int)map] = (i + 0.95f * Math.Min(size, row + band) / size) / _baking.Count;
+                    yield return false;
+                }
+                if (map == MeshMap.Curvature) { Denoise(maps, thickness: false); NormalizeCurvature(maps); }
+                if (map == MeshMap.Thickness) Denoise(maps, thickness: true);
+                Refresh(set, maps);
+                _mapProgress[(int)map] = (i + 1f) / _baking.Count;
+                yield return i == _baking.Count - 1;
+            }
+        }
+        _log.LogInformation("Baked {Sets} set(s): AO {Samples} rays, {Ms:0} ms", _baking.Count, Bake.AoSamples, sw.Elapsed.TotalMilliseconds);
+    }
+
+    /// <summary>Recomposites, so normal channel, masks and viewport mips use the map that just finished.</summary>
+    void Refresh(TextureSet set, SetMaps maps)
+    {
+        SyncPaintSizes(set, maps.Size);
+        Composite(set, maps);
+        maps.CompositedSignature = Signature(set);
+    }
+
+    /// <summary>One GPU step of the running bake. False when the bake is over.</summary>
     public bool PumpBake()
     {
-        if (_bakeJob == null)
-        {
-            if (!_bakeQueue.TryDequeue(out _bakeJob)) { EndBatch(); return false; }
-            BuildPipelines();
-            _bakeJob.Steps = BakeSteps(_bakeJob.Set, _bakeJob.Maps).GetEnumerator();
-        }
-        var job = _bakeJob;
+        MapFinished = false;
+        if (_bake == null) return false;
         try
         {
-            if (job.Steps!.MoveNext()) { job.Progress = job.Steps.Current; return true; }
-            Complete(job, incomplete: false);
+            if (_bake.MoveNext()) { MapFinished = _bake.Current; return true; }
+            End(incomplete: false);
         }
         catch (Exception e)
         {
-            _log.LogError(e, "Bake failed for {Set}", job.Set.Name);
-            Complete(job, incomplete: true);
+            _log.LogError(e, "Bake failed at {Map}", CurrentMap);
+            End(incomplete: true);
         }
-        _bakeJob = null; _bakeDone++;
-        if (_bakeQueue.Count == 0) EndBatch();
-        return IsBaking;
+        return false;
     }
 
-    /// <summary>Runs everything that is queued to the end (export, painting and scripts need finished maps).</summary>
+    /// <summary>Runs the bake to the end without pauses (scripts need finished maps).</summary>
     public void FinishBake() { while (PumpBake()) { } }
 
-    /// <summary>Stops the bake. The maps stay as they are (partly filled) and are not queued again until a bake is started.</summary>
-    public void CancelBake()
+    /// <summary>Stops the bake. The maps stay partly filled and count as not baked.</summary>
+    public void CancelBake() { if (_bake != null) End(incomplete: true); }
+
+    void End(bool incomplete)
     {
-        var jobs = _bakeQueue.ToList();
-        if (_bakeJob != null) jobs.Insert(0, _bakeJob);
-        _bakeQueue.Clear(); _bakeJob = null;
-        foreach (var j in jobs) Complete(j, incomplete: true);
-        EndBatch();
+        _bake!.Dispose();
+        _bake = null;
+        foreach (var (_, maps) in _baking)
+        {
+            maps.Baked = true;
+            maps.BakeIncomplete = incomplete;
+            maps.CompositedSignature = -1;
+        }
+        _baking = [];
     }
 
-    void Complete(BakeJob job, bool incomplete)
-    {
-        job.Steps?.Dispose();
-        var maps = job.Maps;
-        maps.BakedFor = BakeKey();
-        maps.StructKey = StructKey();
-        maps.ShaderStamp = _stamp;
-        maps.BakeIncomplete = incomplete;
-        maps.CompositedSignature = -1;
-    }
-
-    void EndBatch()
-    {
-        var was = _bakeTotal > 0;
-        _bakeTotal = 0; _bakeDone = 0;
-        if (was) BakeFinished?.Invoke();
-    }
-
-    /// <summary>True when a set's last bake was cancelled or failed.</summary>
-    public bool HasIncompleteBake(IEnumerable<TextureSet> sets) => sets.Any(s => _sets.TryGetValue(s, out var m) && m.BakeIncomplete);
-
-    /// <summary>Forgets queued work for maps that are about to be disposed or invalid (model change).</summary>
-    void DropBakeJobs(Func<BakeJob, bool> match)
-    {
-        if (_bakeJob != null && match(_bakeJob)) { _bakeJob.Steps?.Dispose(); _bakeJob = null; }
-        var keep = _bakeQueue.Where(j => !match(j)).ToList();
-        _bakeQueue.Clear();
-        foreach (var j in keep) _bakeQueue.Enqueue(j);
-        if (!IsBaking) { _bakeTotal = 0; _bakeDone = 0; }
-    }
+    /// <summary>True when a set has no complete bake: never baked (new project, model or resolution), cancelled or failed.</summary>
+    public bool NeedsBake(IEnumerable<TextureSet> sets) => sets.Any(s => !_sets.TryGetValue(s, out var m) || m.Size != s.Resolution || !m.Baked || m.BakeIncomplete);
 }

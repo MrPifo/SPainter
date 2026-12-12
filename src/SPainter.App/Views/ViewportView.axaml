@@ -15,7 +15,7 @@
       <StackPanel Orientation="Horizontal" Spacing="8">
         <ctl:AccentComboBox x:Name="EnvBox" Size="Small" MinWidth="110" ToolTip.Tip="Environment" />
         <ctl:AccentComboBox x:Name="ToneBox" Size="Small" MinWidth="100" ToolTip.Tip="Tonemapper" />
-        <ctl:AccentComboBox x:Name="ViewBox" Size="Small" MinWidth="120" ToolTip.Tip="Channel view (C)" />
+        <ctl:AccentComboBox x:Name="ViewBox" Size="Small" MinWidth="120" ToolTip.Tip="Channel view" />
         <TextBlock Text="Exposure" VerticalAlignment="Center" Classes="muted" />
         <Slider x:Name="ExposureSlider" Width="100" Minimum="-4" Maximum="4" Value="0" VerticalAlignment="Center" />
         <ctl:AccentButton x:Name="SunToggle" Size="Small" IsToggle="True" IsChecked="True" Content="Sun" ToolTip.Tip="Sun light with ray-traced shadows" />
@@ -31,7 +31,7 @@
     <Border x:Name="PerfPanel" HorizontalAlignment="Right" VerticalAlignment="Top" Classes="overlayCard" IsHitTestVisible="False">
       <TextBlock x:Name="PerfText" Classes="mono" />
     </Border>
-    <TextBlock HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="12,8" Classes="muted" FontSize="11" IsHitTestVisible="False"
-               Text="Orbit: MMB / LMB · Pan: Shift+MMB · Zoom: wheel / Ctrl+MMB · Double-click: pivot · F: frame" />
+    <ctl:InfoTip HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="12,10" Title="Camera"
+                 Text="Right drag: orbit around the anchor point. Middle drag: move. Wheel: zoom. Double right click: set the anchor point." />
   </Grid>
 </UserControl>

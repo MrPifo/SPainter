@@ -5,26 +5,32 @@
              x:Class="SPainter.App.Views.TextureSetsView"
              x:DataType="vm:TextureSetsToolViewModel">
   <ScrollViewer>
-    <StackPanel Margin="10,6">
+    <StackPanel Margin="{DynamicResource SpacePanel}">
       <ctl:SectionHeader Kind="Title" Text="{Binding MeshName}" />
-      <ctl:SectionHeader Text="Texture Sets" />
-      <ListBox ItemsSource="{Binding Sets}" SelectedItem="{Binding Selected}" Background="Transparent">
-        <ListBox.ItemTemplate>
-          <DataTemplate x:DataType="vm:TextureSetItemViewModel">
-            <ctl:ListRow Title="{Binding Name}" Detail="{Binding Detail}" />
-          </DataTemplate>
-        </ListBox.ItemTemplate>
-      </ListBox>
-      <ctl:ChoiceField Label="Resolution" ItemsSource="{x:Static vm:TextureSetsToolViewModel.Resolutions}" SelectedItem="{Binding Resolution}"
-                       ToolTip.Tip="Map size of the selected texture set" />
-      <ctl:SectionHeader Text="Parts" />
-      <ItemsControl ItemsSource="{Binding Parts}">
-        <ItemsControl.ItemTemplate>
-          <DataTemplate x:DataType="vm:PartItemViewModel">
-            <ctl:ListRow ShowToggle="True" IsOn="{Binding Visible}" Title="{Binding Name}" ToggleTip="Show or hide this part" />
-          </DataTemplate>
-        </ItemsControl.ItemTemplate>
-      </ItemsControl>
+      <ctl:Section Title="Texture Sets">
+        <StackPanel Spacing="2">
+          <ListBox ItemsSource="{Binding Sets}" SelectedItem="{Binding Selected}" Background="Transparent">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:TextureSetItemViewModel">
+                <ctl:ListRow Title="{Binding Name}" Detail="{Binding Detail}" />
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <ctl:ChoiceField Label="Resolution" ItemsSource="{x:Static vm:TextureSetsToolViewModel.Resolutions}" SelectedItem="{Binding Resolution}"
+                           ToolTip.Tip="Map size of the selected texture set" />
+        </StackPanel>
+      </ctl:Section>
+      <ctl:Section Title="Parts">
+        <StackPanel Spacing="2">
+          <ItemsControl ItemsSource="{Binding Parts}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:PartItemViewModel">
+                <ctl:ListRow ShowToggle="True" IsOn="{Binding Visible}" Title="{Binding Name}" ToggleTip="Show or hide this part" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </ctl:Section>
     </StackPanel>
   </ScrollViewer>
 </UserControl>

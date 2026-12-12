@@ -12,7 +12,6 @@
     <ResourceDictionary>
       <ResourceDictionary.MergedDictionaries>
         <ResourceInclude Source="avares://Dock.Avalonia.Themes.Fluent/Presets/Ide/Default.axaml" />
-        <ResourceInclude Source="avares://SPainter/Theme/Tokens.axaml" />
         <ResourceInclude Source="avares://SPainter/Theme/Controls.axaml" />
       </ResourceDictionary.MergedDictionaries>
     </ResourceDictionary>

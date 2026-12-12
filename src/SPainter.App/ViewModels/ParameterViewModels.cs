@@ -28,6 +28,14 @@ public sealed class SectionViewModel(string title, HeaderKind kind = HeaderKind.
     public HeaderKind Kind { get; } = kind;
 }
 
+/// <summary>One collapsible section of the properties panel.</summary>
+public sealed class PropertyGroupViewModel(string title, IReadOnlyList<PropertyRowViewModel> rows)
+{
+    public string Title { get; } = title;
+    public string Key => "properties." + Title;
+    public IReadOnlyList<PropertyRowViewModel> Rows { get; } = rows;
+}
+
 /// <summary>Number row bound to any getter and command factory (layer opacity, mask opacity, schema floats).</summary>
 public sealed partial class NumberViewModel : PropertyRowViewModel, IDragEdit
 {

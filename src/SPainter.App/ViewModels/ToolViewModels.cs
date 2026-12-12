@@ -147,6 +147,8 @@ public sealed partial class PropertiesToolViewModel : Tool
 {
     readonly EditorSession _session;
     public ObservableCollection<PropertyRowViewModel> Rows { get; } = [];
+    /// <summary>What the panel shows: the rows, those after a section header collected in a collapsible group.</summary>
+    public ObservableCollection<object> Items { get; } = [];
 
     public PropertiesToolViewModel(EditorSession session)
     {
@@ -163,6 +165,25 @@ public sealed partial class PropertiesToolViewModel : Tool
     void Rebuild()
     {
         Rows.Clear();
+        AddRows();
+        Group();
+    }
+
+    /// <summary>A section header with rows below it becomes a group; a header alone (title, note) stays a row.</summary>
+    void Group()
+    {
+        Items.Clear();
+        for (var i = 0; i < Rows.Count; i++)
+        {
+            if (Rows[i] is not SectionViewModel { Kind: HeaderKind.Section } header || i + 1 == Rows.Count || Rows[i + 1] is SectionViewModel) { Items.Add(Rows[i]); continue; }
+            var rows = new List<PropertyRowViewModel>();
+            while (i + 1 < Rows.Count && Rows[i + 1] is not SectionViewModel) rows.Add(Rows[++i]);
+            Items.Add(new PropertyGroupViewModel(header.Title, rows));
+        }
+    }
+
+    void AddRows()
+    {
         var layer = _session.ActiveLayer;
         var s = _session;
         Rows.Add(new SectionViewModel(layer?.Name ?? "No layer selected", HeaderKind.Title));

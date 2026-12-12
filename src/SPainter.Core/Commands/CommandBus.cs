@@ -1,3 +1,4 @@
+using SPainter.Core.Config;
 using SPainter.Core.Document;
 
 namespace SPainter.Core.Commands;
@@ -16,7 +17,7 @@ public sealed class CommandBus
     CompositeCommand? _interaction;
 
     public Project Project { get; }
-    public int UndoLimit { get; init; } = 200;
+    public int UndoLimit { get; init; } = AppConfig.Limits.History.UndoSteps;
     public int JournalSize { get; init; } = 100;
     public event Action<ChangeSet>? Changed;
 

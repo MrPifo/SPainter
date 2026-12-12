@@ -3,5 +3,5 @@
              xmlns:vm="using:SPainter.App.ViewModels"
              x:Class="SPainter.App.Views.HistoryView"
              x:DataType="vm:HistoryToolViewModel">
-  <ListBox ItemsSource="{Binding Entries}" Background="Transparent" Margin="4" />
+  <ListBox Classes="rows" ItemsSource="{Binding Entries}" Background="Transparent" Margin="4" />
 </UserControl>

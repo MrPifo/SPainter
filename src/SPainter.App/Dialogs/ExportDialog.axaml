@@ -5,19 +5,26 @@
         Title="Export Textures" Width="560" SizeToContent="Height" CanResize="False" WindowStartupLocation="CenterOwner"
         RequestedThemeVariant="Dark" Background="{DynamicResource SurfaceDialogBrush}" Icon="/Assets/SPainter.png">
   <StackPanel Margin="20" Spacing="6">
-    <ctl:SectionHeader Kind="Title" Text="Export Textures" />
-    <ctl:SectionHeader Text="Template" />
-    <ctl:ChoiceField x:Name="TemplateBox" Label="Template" />
-    <TextBlock x:Name="TemplateInfo" Classes="muted" TextWrapping="Wrap" Margin="96,0,0,0" />
-    <ctl:SectionHeader Text="Target" />
-    <Grid ColumnDefinitions="96,*,Auto">
-      <TextBlock Text="Folder" VerticalAlignment="Center" />
-      <TextBox x:Name="FolderBox" Grid.Column="1" Classes="compact" Watermark="For Unity: a folder inside Assets" />
-      <ctl:AccentButton Grid.Column="2" Size="Small" Icon="search" Content="Browse" Click="OnBrowse" Margin="6,0,0,0" />
-    </Grid>
+    <StackPanel Orientation="Horizontal" Spacing="6">
+      <ctl:SectionHeader Kind="Title" Text="Export Textures" />
+      <ctl:InfoTip Text="Maps that did not change are not rewritten. Quick Export reuses these settings without this dialog." />
+    </StackPanel>
+    <ctl:Section Title="Template">
+      <StackPanel Spacing="2">
+        <ctl:ChoiceField x:Name="TemplateBox" Label="Template" />
+        <TextBlock x:Name="TemplateInfo" Classes="muted" TextWrapping="Wrap" Margin="96,0,0,0" />
+      </StackPanel>
+    </ctl:Section>
+    <ctl:Section Title="Target">
+      <StackPanel Spacing="2">
+        <Grid ColumnDefinitions="96,*,Auto">
+          <TextBlock Text="Folder" VerticalAlignment="Center" />
+          <TextBox x:Name="FolderBox" Grid.Column="1" Classes="compact" Watermark="For Unity: a folder inside Assets" />
+          <ctl:AccentButton Grid.Column="2" Size="Small" Icon="search" Content="Browse" Click="OnBrowse" Margin="6,0,0,0" />
+        </Grid>
+      </StackPanel>
+    </ctl:Section>
     <TextBlock x:Name="ErrorText" Foreground="{DynamicResource StatusErrorBrush}" TextWrapping="Wrap" IsVisible="False" />
-    <TextBlock Classes="muted" TextWrapping="Wrap" Margin="0,6,0,0"
-               Text="Maps that did not change are not rewritten. Quick Export (Ctrl+Shift+E) reuses these settings without this dialog." />
     <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,10,0,0">
       <ctl:AccentButton Icon="upload" Content="Export" IsFilled="True" Accent="{DynamicResource AccentColor}" Click="OnExport" />
       <ctl:AccentButton Content="Cancel" Click="OnCancel" />

@@ -1,3 +1,4 @@
+using SPainter.Core.Config;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using SPainter.Core.Commands;
@@ -67,8 +68,8 @@ public sealed record PaintBlob(EntityId Target, int Size, bool IsMask, byte[][] 
 /// </summary>
 public sealed unsafe partial class MaterialEngine : IPixelSurface
 {
-    public const int TileSize = 64;
-    const int MaxDabs = 4096;
+    public static int TileSize { get; } = AppConfig.Limits.Paint.TileSize;
+    static readonly int MaxDabs = AppConfig.Limits.Paint.MaxDabs;
 
     sealed class PaintTextures(GpuTexture[] textures, int size, bool isMask) : IDisposable
     {
@@ -412,7 +413,7 @@ public sealed unsafe partial class MaterialEngine : IPixelSurface
             Pos = s.Maps.Position.Srv, Nrm = s.Maps.Normal.Srv, Tlas = _scene?.TlasSrv ?? NoTexture, Cov = s.Cov.Uav,
             T0 = t[0].Uav, T1 = t.Length > 1 ? t[1].Uav : 0, T2 = t.Length > 2 ? t[2].Uav : 0, T3 = t.Length > 3 ? t[3].Uav : 0,
             S0 = s.Start[0].Srv, S1 = t.Length > 1 ? s.Start[1].Srv : 0, S2 = t.Length > 2 ? s.Start[2].Srv : 0, S3 = t.Length > 3 ? s.Start[3].Srv : 0,
-            Flags = _flagsUav, Size = (uint)size, TileSize = TileSize, TilesPerRow = (uint)tilesPerRow,
+            Flags = _flagsUav, Size = (uint)size, TileSize = (uint)TileSize, TilesPerRow = (uint)tilesPerRow,
             DabCount = (uint)dabCount, Mode = mode, Channels = (uint)brush.Channels, Alpha = brush.Alpha?.Texture.Srv ?? NoTexture,
             Color = brush.Color, Opacity = brush.Opacity, Rough = brush.Roughness, Metal = brush.Metallic, Height = brush.Height, Hardness = brush.Hardness,
             Emission = brush.Emission, Occlusion = brush.Occlusion && _scene != null ? 1u : 0, CamPos = cam.Position, Bias = (bmax - bmin).Length() * 2e-4f,
@@ -510,7 +511,7 @@ public sealed unsafe partial class MaterialEngine : IPixelSurface
                 for (var i = 0; i < tiles.Count; i++)
                 {
                     var (x, y) = tiles[i];
-                    var fp = new PlacedSubresourceFootPrint { Offset = tileBytes * (ulong)i, Footprint = new SubresourceFootPrint(tex.Format, TileSize, TileSize, 1, (uint)pitch) };
+                    var fp = new PlacedSubresourceFootPrint { Offset = tileBytes * (ulong)i, Footprint = new SubresourceFootPrint(tex.Format, (uint)TileSize, (uint)TileSize, 1, (uint)pitch) };
                     list.CopyTextureRegion(new TextureCopyLocation(buffer, fp), 0, 0, 0, new TextureCopyLocation(tex.Resource, 0),
                         new Vortice.Mathematics.Box(x * TileSize, y * TileSize, 0, (x + 1) * TileSize, (y + 1) * TileSize, 1));
                 }

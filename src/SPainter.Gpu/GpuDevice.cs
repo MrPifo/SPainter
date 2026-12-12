@@ -1,3 +1,4 @@
+using SPainter.Core.Config;
 using Microsoft.Extensions.Logging;
 using Vortice.Direct3D;
 using Vortice.Direct3D12;
@@ -42,9 +43,9 @@ public sealed class GpuDevice : IDisposable
         var sm = Device.CheckHighestShaderModel(ShaderModel.Model6_6);
         if (sm < ShaderModel.Model6_6) throw new NotSupportedException($"Shader Model 6.6 required (bindless). GPU supports {sm}.");
         Queue = new GpuQueue(Device, CommandListType.Direct, "Direct");
-        Bindless = new BindlessHeap(Device, 65536);
-        Rtv = new CpuDescriptorHeap(Device, DescriptorHeapType.RenderTargetView, 256);
-        Dsv = new CpuDescriptorHeap(Device, DescriptorHeapType.DepthStencilView, 64);
+        Bindless = new BindlessHeap(Device, (uint)AppConfig.Limits.Gpu.BindlessDescriptors);
+        Rtv = new CpuDescriptorHeap(Device, DescriptorHeapType.RenderTargetView, (uint)AppConfig.Limits.Gpu.RenderTargets);
+        Dsv = new CpuDescriptorHeap(Device, DescriptorHeapType.DepthStencilView, (uint)AppConfig.Limits.Gpu.DepthTargets);
         _log.LogInformation("GPU: {Adapter}, SM {Sm}, debug {Debug}", AdapterName, sm, debug);
     }
 

@@ -1,3 +1,4 @@
+using SPainter.Core.Config;
 using Vortice.Direct3D12;
 
 namespace SPainter.Gpu;
@@ -5,7 +6,7 @@ namespace SPainter.Gpu;
 /// <summary>GPU timestamps per named pass. Results come from the previous resolved frame (no stalls).</summary>
 public sealed unsafe class GpuTimer : IDisposable
 {
-    const int MaxPasses = 64;
+    static readonly int MaxPasses = AppConfig.Limits.Gpu.TimerPasses;
     readonly ID3D12QueryHeap _heap;
     readonly ID3D12Resource _readback;
     readonly double _freq;
@@ -19,8 +20,8 @@ public sealed unsafe class GpuTimer : IDisposable
     {
         _queue = queue;
         _freq = queue.TimestampFrequency;
-        _heap = device.CreateQueryHeap<ID3D12QueryHeap>(new QueryHeapDescription(QueryHeapType.Timestamp, MaxPasses * 2));
-        _readback = device.CreateCommittedResource(new HeapProperties(HeapType.Readback), HeapFlags.None, ResourceDescription.Buffer(MaxPasses * 2 * 8), ResourceStates.CopyDest);
+        _heap = device.CreateQueryHeap<ID3D12QueryHeap>(new QueryHeapDescription(QueryHeapType.Timestamp, (uint)(MaxPasses * 2)));
+        _readback = device.CreateCommittedResource(new HeapProperties(HeapType.Readback), HeapFlags.None, ResourceDescription.Buffer((ulong)(MaxPasses * 2 * 8)), ResourceStates.CopyDest);
     }
 
     /// <summary>Milliseconds of each pass in the last finished frame.</summary>

@@ -13,7 +13,7 @@ struct DrawConstants
     float3 BaseColor; float Metallic;
     float Roughness; float Specular; float Occlusion; float Pad2;
     float3 Emission; float Pad3;
-    uint ThickMap; uint IdMap; uint BentMap; uint Pad5;
+    uint ThickMap; uint IdMap; uint BentMap; uint BakedMap;
 };
 ConstantBuffer<DrawConstants> Draw : register(b0);
 
@@ -80,6 +80,8 @@ float4 PSMain(VsOut i, bool front : SV_IsFrontFace) : SV_Target
                 case 9: { Texture2D<float> th = ResourceDescriptorHeap[Draw.ThickMap]; return float4(th.Sample(LinearClamp, tc).xxx, 1); }
                 case 11: { Texture2D<float4> bn = ResourceDescriptorHeap[Draw.BentMap]; return float4(bn.Sample(LinearClamp, tc).xyz * 0.5 + 0.5, 1); }
                 case 12: return float4(N * 0.5 + 0.5, 1); // world space normal with the normal map applied
+                case 13: { Texture2D<float4> bk = ResourceDescriptorHeap[Draw.BakedMap]; return float4(bk.Sample(LinearClamp, tc).xyz * 0.5 + 0.5, 1); }
+                case 14: { Texture2D<float4> bk = ResourceDescriptorHeap[Draw.BakedMap]; return float4((bk.Sample(LinearClamp, tc).w * 0.5 + 0.5).xxx, 1); }
                 default: { Texture2D<float4> ids = ResourceDescriptorHeap[Draw.IdMap]; return float4(ids.Sample(LinearClamp, tc).rgb, 1); }
             }
         }

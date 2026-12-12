@@ -1,3 +1,4 @@
+using SPainter.Core.Config;
 using System;
 using Avalonia;
 using Avalonia.Controls;
@@ -19,9 +20,12 @@ public enum AccentButtonGroup { None, Start, Middle, End }
 /// </summary>
 public class AccentButton : Button
 {
-    private static readonly Color Neutral = Color.Parse("#D0D0D6");
-    private static readonly Color DarkText = Color.Parse("#444444");
-    private static readonly Color LightText = Color.Parse("#EEEEEE");
+    private static Color Token(string name) => Color.Parse(AppConfig.Theme.Button[name]);
+    private static ButtonStyle Look => AppConfig.Style.Button;
+    private static readonly Color Neutral = Token("ButtonNeutral");
+    private static readonly Color DarkText = Token("ButtonTextDark");
+    private static readonly Color DarkerText = Token("ButtonTextDarker");
+    private static readonly Color LightText = Token("ButtonTextLight");
 
     public static readonly StyledProperty<Color?> AccentProperty = AvaloniaProperty.Register<AccentButton, Color?>(nameof(Accent));
     public static readonly StyledProperty<bool> IsFilledProperty = AvaloniaProperty.Register<AccentButton, bool>(nameof(IsFilled));
@@ -172,7 +176,7 @@ public class AccentButton : Button
             _confirming = true;
             Recompute();
             _confirmTimer?.Stop();
-            _confirmTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.2) };
+            _confirmTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(AppConfig.Behavior.App.ConfirmIconMs) };
             _confirmTimer.Tick += (_, _) => { _confirmTimer?.Stop(); _confirming = false; Recompute(); };
             _confirmTimer.Start();
         }
@@ -185,9 +189,9 @@ public class AccentButton : Button
         var filled = IsFilled;
         var enabled = IsEnabled;
 
-        var soft = Color.Parse("#E6E6EA");
-        var surface = Color.Parse("#1D1D21");
-        Color onFilled(Color bg) => Contrast(bg, DarkText) >= 4.5 ? DarkText : (Contrast(bg, Color.Parse("#2A2A2A")) >= Contrast(bg, LightText) ? Color.Parse("#2A2A2A") : LightText);
+        var soft = Token("ButtonSoftText");
+        var surface = Token("ButtonQuietFill");
+        Color onFilled(Color bg) => Contrast(bg, DarkText) >= 4.5 ? DarkText : (Contrast(bg, DarkerText) >= Contrast(bg, LightText) ? DarkerText : LightText);
         var text = filled ? onFilled(accent) : (WhiteText ? soft : EnsureContrast(accent, surface));
         var iconColor = filled ? text : (WhiteIcon ? soft : EnsureContrast(accent, surface));
         var neutral = Accent is null && !(IsToggle && IsChecked);
@@ -201,16 +205,16 @@ public class AccentButton : Button
         if (neutral)
         {
             // No accent: quiet dark gray like the rest of the app, no bright white.
-            var ink = Color.Parse("#D6D6DC");
-            fill = new SolidColorBrush(Color.Parse(filled ? "#2A2A30" : "#1D1D21"));
-            edge = new SolidColorBrush(Color.Parse("#44444B"));
+            var ink = Token("ButtonQuietText");
+            fill = new SolidColorBrush(Token(filled ? "ButtonQuietFilled" : "ButtonQuietFill"));
+            edge = new SolidColorBrush(Token("ButtonQuietEdge"));
             content = new SolidColorBrush(ink);
             iconColor = ink;
-            hoverFill = new SolidColorBrush(Color.Parse("#36363E"));
-            hoverEdge2 = new SolidColorBrush(Color.Parse("#8E8E98"));
+            hoverFill = new SolidColorBrush(Token("ButtonQuietHoverFill"));
+            hoverEdge2 = new SolidColorBrush(Token("ButtonQuietHoverEdge"));
         }
         if (IconTint is { } tint) iconColor = tint;
-        if (_confirming && enabled) iconColor = Color.Parse("#5FD97A");
+        if (_confirming && enabled) iconColor = Token("ButtonConfirm");
 
         SetAndRaise(FillBrushProperty, ref _fillBrush, fill);
         SetAndRaise(EdgeBrushProperty, ref _edgeBrush, edge);
@@ -221,10 +225,10 @@ public class AccentButton : Button
         SetAndRaise(LabelWeightProperty, ref _labelWeight, filled ? FontWeight.SemiBold : FontWeight.Medium);
         SetAndRaise(BoxCornerProperty, ref _boxCorner, Group switch
         {
-            AccentButtonGroup.Start => new CornerRadius(4, 0, 0, 4),
+            AccentButtonGroup.Start => new CornerRadius(Look.Radius, 0, 0, Look.Radius),
             AccentButtonGroup.Middle => new CornerRadius(0),
-            AccentButtonGroup.End => new CornerRadius(0, 4, 4, 0),
-            _ => new CornerRadius(4),
+            AccentButtonGroup.End => new CornerRadius(0, Look.Radius, Look.Radius, 0),
+            _ => new CornerRadius(Look.Radius),
         });
 
         var iconName = (UseAlternateIcon || _confirming) && !string.IsNullOrEmpty(AlternateIcon) ? AlternateIcon : Icon;
@@ -240,9 +244,9 @@ public class AccentButton : Button
 
         var (height, font, icon, pad) = Size switch
         {
-            AccentButtonSize.Small => (26d, 11d, 12d, 10d),
-            AccentButtonSize.Big => (38d, 13d, 16d, 18d),
-            _ => (32d, 12d, 14d, 14d),
+            AccentButtonSize.Small => (Look.SmallHeight, Look.SmallFont, Look.SmallIcon, Look.SmallPadding),
+            AccentButtonSize.Big => (Look.BigHeight, Look.BigFont, Look.BigIcon, Look.BigPadding),
+            _ => (Look.Height, Look.Font, Look.Icon, Look.Padding),
         };
         SetAndRaise(BoxHeightProperty, ref _boxHeight, height);
         SetAndRaise(LabelFontSizeProperty, ref _fontSizeValue, font);

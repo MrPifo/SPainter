@@ -1,0 +1,24 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctl="using:SPainter.App.Controls"
+        x:Class="SPainter.App.Dialogs.SettingsDialog"
+        Title="Settings" Width="640" Height="660" MinWidth="560" MinHeight="420" WindowStartupLocation="CenterOwner"
+        RequestedThemeVariant="Dark" Background="{DynamicResource SurfaceDialogBrush}" Icon="/Assets/SPainter.png">
+  <DockPanel>
+    <Border DockPanel.Dock="Bottom" Classes="dialogFooter">
+      <Grid ColumnDefinitions="Auto,Auto,*,Auto">
+        <ctl:AccentButton Content="OK" MinWidth="80" IsFilled="True" Accent="{DynamicResource AccentColor}" Click="OnOk" />
+        <ctl:AccentButton Grid.Column="1" Content="Cancel" MinWidth="80" Margin="8,0,0,0" Click="OnCancel" />
+        <TextBlock x:Name="Note" Grid.Column="2" Classes="muted" VerticalAlignment="Center" Margin="16,0" TextTrimming="CharacterEllipsis" />
+        <ctl:AccentButton x:Name="ResetAll" Grid.Column="3" Icon="undo-2" Content="Reset All" IsEnabled="False" Click="OnReset" />
+      </Grid>
+    </Border>
+    <TabControl Classes="settings" TabStripPlacement="Left">
+      <TabItem Header="Shortcuts">
+        <ScrollViewer>
+          <StackPanel x:Name="Rows" Margin="16,8,18,12" />
+        </ScrollViewer>
+      </TabItem>
+    </TabControl>
+  </DockPanel>
+</Window>

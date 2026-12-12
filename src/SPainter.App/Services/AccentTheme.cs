@@ -1,3 +1,4 @@
+using SPainter.Core.Config;
 using Avalonia.Media;
 using FluentAvalonia.Styling;
 
@@ -9,16 +10,11 @@ namespace SPainter.App.Services;
 /// </summary>
 public static class AccentTheme
 {
-    public const string DefaultHex = "#009294";
+    static string Token(string name) => AppConfig.Theme.Accent[name];
+    public static string DefaultHex => Token("Accent");
 
-    /// <summary>16 rainbow accents, red to pink. Teal is the default.</summary>
-    public static readonly IReadOnlyList<(string Name, string Hex)> Palette =
-    [
-        ("Red", "#E5534B"), ("Orange", "#F08A3C"), ("Amber", "#E8B339"), ("Lime", "#9CCB3B"),
-        ("Green", "#3FB950"), ("Emerald", "#2FBF8F"), ("3HillsIT", DefaultHex), ("Cyan", "#22B8D6"),
-        ("Sky", "#3B9EE8"), ("Blue", "#4C7DF0"), ("Indigo", "#6C63E8"), ("Violet", "#9B6BE8"),
-        ("Purple", "#B565D9"), ("Magenta", "#D454B8"), ("Rose", "#EF5B8F"), ("Princess Peach", "#F7A1C4"),
-    ];
+    /// <summary>The accents to choose from (config/theme.toml).</summary>
+    public static IReadOnlyList<(string Name, string Hex)> Palette { get; } = AppConfig.Theme.Palette.Select(p => (p.Key, p.Value)).ToList();
 
     static Color _color = Avalonia.Media.Color.Parse(DefaultHex);
 
@@ -37,20 +33,21 @@ public static class AccentTheme
         if (Avalonia.Application.Current is not { } app) return;
 
         var isDefault = Hex.Equals(DefaultHex, StringComparison.OrdinalIgnoreCase);
-        var panel = Avalonia.Media.Color.Parse("#111113");
-        var gray = Avalonia.Media.Color.Parse("#A0A0A8");
+        var panel = Avalonia.Media.Color.Parse(AppConfig.Theme.Surface["SurfaceInput"]);
+        var gray = Avalonia.Media.Color.Parse(AppConfig.Theme.Text["TextIcon"]);
 
-        // The default keeps the exact AditoHub tones; other accents derive theirs.
+        // The default keeps the exact tones from theme.toml; other accents derive theirs.
+        Color Tone(string name, Color derived) => isDefault ? Avalonia.Media.Color.Parse(Token(name)) : derived;
         Set(app, "Accent", _color);
-        Set(app, "AccentDark", isDefault ? Avalonia.Media.Color.Parse("#026C70") : Mix(_color, Colors.Black, 0.23));
-        Set(app, "AccentTint", isDefault ? Avalonia.Media.Color.Parse("#0E2B2D") : Mix(panel, _color, 0.20));
-        Set(app, "AccentTint2", isDefault ? Avalonia.Media.Color.Parse("#102A2C") : Mix(panel, _color, 0.19));
-        Set(app, "AccentLine", isDefault ? Avalonia.Media.Color.Parse("#5FA3A4") : Mix(_color, gray, 0.5));
-        Set(app, "AccentBright", isDefault ? Avalonia.Media.Color.Parse("#14A8AA") : Mix(_color, Colors.White, 0.15));
-        Set(app, "AccentLight", isDefault ? Avalonia.Media.Color.Parse("#4FD1D4") : Mix(_color, Colors.White, 0.45));
-        Set(app, "AccentA1A", Avalonia.Media.Color.FromArgb(0x1A, _color.R, _color.G, _color.B));
-        Set(app, "AccentA38", Avalonia.Media.Color.FromArgb(0x38, _color.R, _color.G, _color.B));
-        Set(app, "AccentA66", Avalonia.Media.Color.FromArgb(0x66, _color.R, _color.G, _color.B));
+        Set(app, "AccentDark", Tone("AccentDark", Mix(_color, Colors.Black, 0.23)));
+        Set(app, "AccentTint", Tone("AccentTint", Mix(panel, _color, 0.20)));
+        Set(app, "AccentTint2", Tone("AccentTint2", Mix(panel, _color, 0.19)));
+        Set(app, "AccentLine", Tone("AccentLine", Mix(_color, gray, 0.5)));
+        Set(app, "AccentBright", Tone("AccentBright", Mix(_color, Colors.White, 0.15)));
+        Set(app, "AccentLight", Tone("AccentLight", Mix(_color, Colors.White, 0.45)));
+        Set(app, "AccentA1A", Tone("AccentA1A", Avalonia.Media.Color.FromArgb(0x1A, _color.R, _color.G, _color.B)));
+        Set(app, "AccentA38", Tone("AccentA38", Avalonia.Media.Color.FromArgb(0x38, _color.R, _color.G, _color.B)));
+        Set(app, "AccentA66", Tone("AccentA66", Avalonia.Media.Color.FromArgb(0x66, _color.R, _color.G, _color.B)));
 
         foreach (var style in app.Styles)
             if (style is FluentAvaloniaTheme theme) theme.CustomAccentColor = _color;

@@ -1,3 +1,4 @@
+using SPainter.Core.Config;
 using System.Net.Http.Json;
 using System.Text.Json;
 
@@ -9,8 +10,8 @@ namespace SPainter.Export;
 /// </summary>
 public static class UnityLink
 {
-    public const int Port = 47812;
-    static readonly HttpClient Http = new() { BaseAddress = new Uri($"http://127.0.0.1:{Port}/"), Timeout = TimeSpan.FromSeconds(30) };
+    public static int Port { get; } = AppConfig.Limits.Network.UnityLinkPort;
+    static readonly HttpClient Http = new() { BaseAddress = new Uri($"http://127.0.0.1:{Port}/"), Timeout = TimeSpan.FromSeconds(AppConfig.Limits.Network.UnityTimeoutSeconds) };
 
     public sealed record Status(bool Connected, string? Unity, string? Project, string? AssetsPath);
 
@@ -18,7 +19,7 @@ public static class UnityLink
     {
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(600));
+            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(AppConfig.Limits.Network.UnityPingMs));
             var r = await Http.GetFromJsonAsync<JsonElement>("ping", cts.Token);
             return new Status(true, Str(r, "unity"), Str(r, "project"), Str(r, "assets"));
         }

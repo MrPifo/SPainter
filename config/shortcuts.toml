@@ -1,0 +1,11 @@
+# Standard-Tasten. Eigene Änderungen aus Settings > Shortcuts gewinnen.
+
+[keys]
+"project.new"    = "Ctrl+N"        # New Project. z. B. F2 | Ctrl+Shift+S | leer = keine Taste
+"project.open"   = "Ctrl+O"        # Open Project
+"project.save"   = "Ctrl+S"        # Save
+"project.saveAs" = "Ctrl+Shift+S"  # Save As
+"edit.undo"      = "Ctrl+Z"        # Undo
+"edit.redo"      = "Ctrl+Y"        # Redo
+"mesh.bake"      = "F2"            # Quick Bake
+"view.frame"     = "F"             # Frame Model

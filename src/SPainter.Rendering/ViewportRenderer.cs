@@ -1,3 +1,4 @@
+using SPainter.Core.Config;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
@@ -15,7 +16,7 @@ namespace SPainter.Rendering;
 public enum Tonemapper : uint { None = 0, Neutral = 1, Aces = 2 }
 
 /// <summary>What the viewport shows: the lit material or one channel / bake map unlit.</summary>
-public enum ViewMode : uint { Material = 0, BaseColor, Roughness, Metallic, Normal, Height, Emission, AmbientOcclusion, Curvature, Thickness, Id, BentNormal, WorldNormal }
+public enum ViewMode : uint { Material = 0, BaseColor, Roughness, Metallic, Normal, Height, Emission, AmbientOcclusion, Curvature, Thickness, Id, BentNormal, WorldNormal, BakedNormal, BakedHeight }
 
 /// <summary>Orbit camera. Right-handed, Y up.</summary>
 /// <summary>
@@ -25,15 +26,16 @@ public enum ViewMode : uint { Material = 0, BaseColor, Roughness, Metallic, Norm
 public sealed class OrbitCamera
 {
     Vector3 _target, _goalTarget;
-    float _yaw = 0.6f, _goalYaw = 0.6f, _pitch = 0.25f, _goalPitch = 0.25f, _distance = 3.2f, _goalDistance = 3.2f;
+    static CameraBehavior Cfg => AppConfig.Behavior.Camera;
+    float _yaw = Cfg.StartYaw, _goalYaw = Cfg.StartYaw, _pitch = Cfg.StartPitch, _goalPitch = Cfg.StartPitch, _distance = Cfg.StartDistance, _goalDistance = Cfg.StartDistance;
 
     public Vector3 Target { get => _target; set => _target = _goalTarget = value; }
     public float Yaw { get => _yaw; set => _yaw = _goalYaw = value; }
-    public float Pitch { get => _pitch; set => _pitch = _goalPitch = Math.Clamp(value, -1.5f, 1.5f); }
+    public float Pitch { get => _pitch; set => _pitch = _goalPitch = Math.Clamp(value, -Cfg.PitchLimit, Cfg.PitchLimit); }
     public float Distance { get => _distance; set => _distance = _goalDistance = value; }
-    public float FovY { get; set; } = 0.75f;
+    public float FovY { get; set; } = Cfg.FieldOfView;
     /// <summary>How fast the view follows the goal (1/s). Higher = snappier.</summary>
-    public float Sharpness { get; set; } = 14f;
+    public float Sharpness { get; set; } = Cfg.Smoothing;
 
     public Vector3 Position => _target + _distance * Dir(_yaw, _pitch);
     public Matrix4x4 View => Matrix4x4.CreateLookAt(Position, _target, Vector3.UnitY);
@@ -62,8 +64,8 @@ public sealed class OrbitCamera
         return (right, Vector3.Cross(right, fwd), fwd);
     }
 
-    public void Orbit(float dx, float dy) { _goalYaw -= dx; _goalPitch = Math.Clamp(_goalPitch + dy, -1.5f, 1.5f); }
-    public void Zoom(float factor) => _goalDistance = Math.Clamp(_goalDistance * factor, 0.05f, 200f);
+    public void Orbit(float dx, float dy) { _goalYaw -= dx; _goalPitch = Math.Clamp(_goalPitch + dy, -Cfg.PitchLimit, Cfg.PitchLimit); }
+    public void Zoom(float factor) => _goalDistance = Math.Clamp(_goalDistance * factor, Cfg.MinDistance, Cfg.MaxDistance);
 
     public void Pan(float dx, float dy)
     {
@@ -102,7 +104,7 @@ public sealed class ViewportSettings
     public ViewMode View { get; set; }
     /// <summary>2D UV view: pan (UV center) and zoom (1 = the 0..1 square fills the height).</summary>
     public System.Numerics.Vector2 UvPan { get; set; } = new(0.5f, 0.5f);
-    public float UvZoom { get; set; } = 0.9f;
+    public float UvZoom { get; set; } = AppConfig.Behavior.View2d.StartZoom;
     public bool UvWireframe { get; set; } = true;
     /// <summary>Sun: direct light with ray-traced shadows.</summary>
     public bool SunEnabled { get; set; } = true;
@@ -141,10 +143,10 @@ public record struct PreviewMaterial(ColorRgba BaseColor, float Roughness, float
 }
 
 /// <summary>Bindless indices of a texture set's composited maps (see SPainter.Engine).</summary>
-public readonly record struct MaterialMaps(uint Color, uint Material, uint Normal, uint Emission, uint Height, uint Bake, uint Thickness, uint Id, uint Bent)
+public readonly record struct MaterialMaps(uint Color, uint Material, uint Normal, uint Emission, uint Height, uint Bake, uint Thickness, uint Id, uint Bent, uint Baked)
 {
     public const uint None = uint.MaxValue;
-    public static MaterialMaps Empty => new(None, None, None, None, None, None, None, None, None);
+    public static MaterialMaps Empty => new(None, None, None, None, None, None, None, None, None, None);
 }
 
 /// <summary>Shadow catcher data from the engine: ground texture (sun shadow, AO), TLAS for shadow rays, ground square.</summary>
@@ -173,7 +175,7 @@ struct FrameData
 /// </summary>
 public sealed unsafe class ViewportRenderer : IDisposable
 {
-    const int Msaa = 4, FrameSlots = 3;
+    static readonly int Msaa = AppConfig.Limits.Viewport.Msaa, FrameSlots = AppConfig.Limits.Viewport.FrameSlots;
     const Format HdrFormat = Format.R16G16B16A16_Float;
     readonly GpuDevice _gpu;
     readonly ShaderLibrary _shaders;
@@ -277,9 +279,9 @@ public sealed unsafe class ViewportRenderer : IDisposable
         FreeTargets();
         _width = w; _height = h;
         _msaaColor = _gpu.Device.CreateCommittedResource(new HeapProperties(HeapType.Default), HeapFlags.None,
-            ResourceDescription.Texture2D(HdrFormat, (uint)w, (uint)h, 1, 1, Msaa, 0, ResourceFlags.AllowRenderTarget), ResourceStates.RenderTarget, new ClearValue(HdrFormat, new Color4(0, 0, 0, 1)));
+            ResourceDescription.Texture2D(HdrFormat, (uint)w, (uint)h, 1, 1, (uint)Msaa, 0, ResourceFlags.AllowRenderTarget), ResourceStates.RenderTarget, new ClearValue(HdrFormat, new Color4(0, 0, 0, 1)));
         _depth = _gpu.Device.CreateCommittedResource(new HeapProperties(HeapType.Default), HeapFlags.None,
-            ResourceDescription.Texture2D(Format.D32_Float, (uint)w, (uint)h, 1, 1, Msaa, 0, ResourceFlags.AllowDepthStencil), ResourceStates.DepthWrite, new ClearValue(Format.D32_Float, 1f, 0));
+            ResourceDescription.Texture2D(Format.D32_Float, (uint)w, (uint)h, 1, 1, (uint)Msaa, 0, ResourceFlags.AllowDepthStencil), ResourceStates.DepthWrite, new ClearValue(Format.D32_Float, 1f, 0));
         _resolved = _gpu.Device.CreateCommittedResource(new HeapProperties(HeapType.Default), HeapFlags.None,
             ResourceDescription.Texture2D(HdrFormat, (uint)w, (uint)h, 1, 1), ResourceStates.PixelShaderResource);
         _ldr = _gpu.Device.CreateCommittedResource(new HeapProperties(HeapType.Default), HeapFlags.None,
@@ -340,7 +342,7 @@ public sealed unsafe class ViewportRenderer : IDisposable
                 var k = stackalloc uint[20];
                 var f = (float*)k;
                 k[0] = cbv; k[1] = uv.Color; k[2] = uv.Material; k[3] = uv.Normal; k[4] = uv.Emission; k[5] = uv.Height; k[6] = uv.Bake; k[7] = uv.Thickness;
-                k[8] = uv.Id; k[9] = UvPosition; k[11] = (uint)Settings.View; k[16] = uv.Bent;
+                k[8] = uv.Id; k[9] = UvPosition; k[11] = (uint)Settings.View; k[16] = uv.Bent; k[17] = uv.Baked;
                 f[12] = Settings.UvPan.X; f[13] = Settings.UvPan.Y; f[14] = Settings.UvZoom; f[15] = width / (float)height;
                 list.SetGraphicsRoot32BitConstants(0, 20, k, 0);
                 list.SetPipelineState(_uvBackPso);
@@ -370,7 +372,7 @@ public sealed unsafe class ViewportRenderer : IDisposable
                 {
                     k[0] = cbv; k[1] = d.Mesh.VertexSrv;
                     k[2] = d.Maps.Color; k[3] = d.Maps.Material; k[4] = d.Maps.Normal; k[5] = d.Maps.Emission; k[6] = d.Maps.Height; k[7] = d.Maps.Bake;
-                    k[20] = d.Maps.Thickness; k[21] = d.Maps.Id; k[22] = d.Maps.Bent;
+                    k[20] = d.Maps.Thickness; k[21] = d.Maps.Id; k[22] = d.Maps.Bent; k[23] = d.Maps.Baked;
                     list.SetGraphicsRoot32BitConstants(0, 24, k, 0);
                     list.IASetIndexBuffer(d.Mesh.IndexView);
                     list.DrawIndexedInstanced((uint)d.Range.IndexCount, 1, (uint)d.Range.IndexStart, 0, 0);
@@ -452,7 +454,7 @@ public sealed unsafe class ViewportRenderer : IDisposable
             ViewProj = vp, InvViewProj = inv, CameraPos = Camera.Position, Exposure = s.Exposure,
             LightDir = s.LightDirection, LightIntensity = s.LightIntensity, LightColor = s.LightColor, EnvIntensity = Environment == null ? 0 : s.EnvIntensity,
             EnvRotation = s.EnvRotation, EnvSpecular = Environment?.SpecularSrv ?? 0, EnvIrradiance = Environment?.IrradianceSrv ?? 0,
-            SpecularMips = EnvironmentLight.SpecularMips, Tonemapper = (uint)s.Tonemapper, FrameIndex = _frame, SkyBlur = s.SkyBlur, ViewMode = (uint)s.View,
+            SpecularMips = (uint)EnvironmentLight.SpecularMips, Tonemapper = (uint)s.Tonemapper, FrameIndex = _frame, SkyBlur = s.SkyBlur, ViewMode = (uint)s.View,
             SceneTlas = Ground?.Tlas ?? uint.MaxValue, GroundShadow = Ground?.ShadowSrv ?? uint.MaxValue,
             GroundY = Ground?.Center.Y ?? 0, GroundExtent = Ground?.Extent ?? 1, GroundCenterX = Ground?.Center.X ?? 0, GroundCenterZ = Ground?.Center.Z ?? 0,
             // 1 = sun shadows on the model, 2 = shadow catcher

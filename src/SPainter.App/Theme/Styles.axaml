@@ -1,4 +1,4 @@
-﻿<Styles xmlns="https://github.com/avaloniaui"
+<Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="using:FluentAvalonia.UI.Controls"
         xmlns:ctl="using:SPainter.App.Controls">
@@ -10,7 +10,7 @@
         <!-- App-wide usability floor for every button (popups included): 32px min height, square-ish 3px corners,
              so no control is smaller than a comfortable click target. Explicit Height/MinHeight on a control still wins. -->
         <Style Selector="Button">
-            <Setter Property="CornerRadius" Value="3" />
+            <Setter Property="CornerRadius" Value="{DynamicResource RadiusControl}" />
             <Setter Property="Background" Value="{DynamicResource SurfaceMenuBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource BorderControlBrush}" />
         </Style>
@@ -90,13 +90,13 @@
         <!-- Filter dropdown rows (Kind / Priority / Level): full-width 30px rows with a hover fill. -->
         <Style Selector="CheckBox.menuItem">
             <Setter Property="HorizontalAlignment" Value="Stretch" />
-            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="MinHeight" Value="{DynamicResource SizeItem}" />
             <Setter Property="Padding" Value="10,0" />
             <Setter Property="Margin" Value="4,1" />
             <Setter Property="Background" Value="Transparent" />
         </Style>
         <Style Selector="CheckBox.menuItem /template/ Border">
-            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="CornerRadius" Value="{DynamicResource RadiusCheck}" />
         </Style>
         <Style Selector="CheckBox.menuItem:pointerover">
             <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
@@ -105,7 +105,7 @@
             <Setter Property="Background" Value="{DynamicResource SurfaceMenuBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource BorderHoverBrush}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="3" />
+            <Setter Property="CornerRadius" Value="{DynamicResource RadiusControl}" />
             <Setter Property="Padding" Value="0,4" />
         </Style>
         <Style Selector="ui|FAMenuFlyoutPresenter">
@@ -120,16 +120,16 @@
         <Style Selector="ui|FAMenuFlyoutPresenter.compactMenu ui|FAMenuFlyoutItem">
             <Setter Property="MinHeight" Value="26" />
             <Setter Property="Padding" Value="10,0" />
-            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontSize" Value="{DynamicResource FontBody}" />
         </Style>
         <Style Selector="ui|FAMenuFlyoutItem">
             <Setter Property="CornerRadius" Value="0" />
             <Setter Property="Margin" Value="0" />
         </Style>
         <Style Selector="TextBox">
-            <Setter Property="CornerRadius" Value="3" />
-            <Setter Property="MinHeight" Value="28" />
-            <Setter Property="FontSize" Value="12" />
+            <Setter Property="CornerRadius" Value="{DynamicResource RadiusControl}" />
+            <Setter Property="MinHeight" Value="{DynamicResource SizeInput}" />
+            <Setter Property="FontSize" Value="{DynamicResource FontBody}" />
             <Style.Resources>
                 <SolidColorBrush x:Key="TextControlBackground" Color="{DynamicResource SurfaceInputColor}" />
                 <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="{DynamicResource SurfaceInputColor}" />
@@ -151,8 +151,8 @@
              the list is separated from the page by border + shadow (elevation), not by a different grey. Hover lights the fill and border exactly like a neutral
              AccentButton (same #36363E / #8E8E98), so all dropdowns react the same. Border >= ~2:1, text >= 7:1, rows 32px high (WCAG 1.4.3, 1.4.11, 2.5.8). -->
         <Style Selector="ComboBox">
-            <Setter Property="CornerRadius" Value="3" />
-            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="CornerRadius" Value="{DynamicResource RadiusControl}" />
+            <Setter Property="MinHeight" Value="{DynamicResource SizeItem}" />
             <Setter Property="Padding" Value="10,0,0,0" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
             <Style.Resources>
@@ -171,12 +171,12 @@
             </Style.Resources>
         </Style>
         <Style Selector="ComboBox /template/ Border#PopupBorder">
-            <Setter Property="CornerRadius" Value="3" />
+            <Setter Property="CornerRadius" Value="{DynamicResource RadiusControl}" />
             <Setter Property="Padding" Value="0" />
             <Setter Property="Background" Value="{DynamicResource SurfaceMenuBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource BorderHoverBrush}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="BoxShadow" Value="0 8 24 0 #80000000" />
+            <Setter Property="BoxShadow" Value="{DynamicResource PopupShadow}" />
             <Setter Property="ClipToBounds" Value="True" />
         </Style>
         <!-- Start state of the open animation (see DropdownMotion): hidden from the first frame, so nothing flashes. -->
@@ -196,10 +196,10 @@
         <Style Selector="ComboBoxItem">
             <Setter Property="CornerRadius" Value="0" />
             <Setter Property="Margin" Value="0" />
-            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="MinHeight" Value="{DynamicResource SizeItem}" />
             <Setter Property="Padding" Value="10,0" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
-            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontSize" Value="{DynamicResource FontBody}" />
             <Style.Resources>
                 <SolidColorBrush x:Key="ComboBoxItemBackground" Color="Transparent" />
                 <SolidColorBrush x:Key="ComboBoxItemBackgroundPointerOver" Color="{DynamicResource SurfacePressedColor}" />
@@ -228,25 +228,25 @@
         <Style Selector="MenuItem">
             <Setter Property="CornerRadius" Value="0" />
             <Setter Property="Margin" Value="0" />
-            <Setter Property="FontSize" Value="13" />
-            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="FontSize" Value="{DynamicResource FontMenu}" />
+            <Setter Property="MinHeight" Value="{DynamicResource SizeItem}" />
         </Style>
         <!-- Tooltips: same dark surface as the dropdowns, rounded, roomy, and a short fade plus 3px rise when they open. -->
         <Style Selector="ToolTip">
             <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource BorderControlBrush}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="6" />
-            <Setter Property="Padding" Value="12,9" />
+            <Setter Property="CornerRadius" Value="{DynamicResource RadiusCard}" />
+            <Setter Property="Padding" Value="{DynamicResource SpaceTooltip}" />
             <Setter Property="Foreground" Value="{DynamicResource TextStrongBrush}" />
-            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontSize" Value="{DynamicResource FontBody}" />
             <Setter Property="MaxWidth" Value="360" />
             <Setter Property="Opacity" Value="0" />
             <Setter Property="RenderTransform" Value="translate(0px, 3px)" />
             <Setter Property="Transitions">
                 <Transitions>
-                    <DoubleTransition Property="Opacity" Duration="0:0:0.16" />
-                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.16" Easing="CubicEaseOut" />
+                    <DoubleTransition Property="Opacity" Duration="{DynamicResource MotionTooltipMs}" />
+                    <TransformOperationsTransition Property="RenderTransform" Duration="{DynamicResource MotionTooltipMs}" Easing="CubicEaseOut" />
                 </Transitions>
             </Setter>
         </Style>
@@ -306,8 +306,8 @@
   <Style Selector="Border.menuBar > Grid > Menu">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="Foreground" Value="{DynamicResource TextMenuBrush}" />
-    <Setter Property="FontSize" Value="12" />
-    <Setter Property="Height" Value="30" />
+    <Setter Property="FontSize" Value="{DynamicResource FontBody}" />
+    <Setter Property="Height" Value="{DynamicResource SizeMenuBar}" />
   </Style>
 
   <Style Selector="ctl|PanelToolbar">
@@ -317,8 +317,8 @@
   <!-- Floating card on top of the viewport (overlay toolbar, perf panel). -->
   <Style Selector="Border.overlayCard">
     <Setter Property="Margin" Value="10" />
-    <Setter Property="Padding" Value="6,4" />
-    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="{DynamicResource SpaceOverlay}" />
+    <Setter Property="CornerRadius" Value="{DynamicResource RadiusCard}" />
     <Setter Property="Background" Value="{DynamicResource OverlayBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
     <Setter Property="BorderThickness" Value="1" />
@@ -328,27 +328,28 @@
   <Style Selector="ProgressBar">
     <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
     <Setter Property="Background" Value="{DynamicResource SurfaceTrackBrush}" />
-    <Setter Property="MinHeight" Value="6" />
-    <Setter Property="Height" Value="6" />
-    <Setter Property="CornerRadius" Value="3" />
+    <Setter Property="MinHeight" Value="{DynamicResource SizeProgress}" />
+    <Setter Property="Height" Value="{DynamicResource SizeProgress}" />
+    <Setter Property="CornerRadius" Value="{DynamicResource RadiusProgress}" />
   </Style>
 
   <!-- Dims and blocks the area below while a long process runs (bake). The card in the middle shows the progress. -->
   <Style Selector="Border.lockOverlay">
-    <Setter Property="Background" Value="{DynamicResource OverlayBrush}" />
+    <Setter Property="Background" Value="{DynamicResource LockBrush}" />
   </Style>
   <Style Selector="Border.lockCard">
-    <Setter Property="Padding" Value="20,16" />
-    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="{DynamicResource SpaceCard}" />
+    <Setter Property="CornerRadius" Value="{DynamicResource RadiusCard}" />
     <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource BorderControlBrush}" />
     <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="Width" Value="360" />
+    <Setter Property="Width" Value="{DynamicResource SizeCardWidth}" />
+    <Setter Property="BoxShadow" Value="{DynamicResource CardShadow}" />
   </Style>
 
   <!-- Base font size of the app is 12 (AditoHub standard). Inherited by every control in a window. -->
   <Style Selector="Window">
-    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontSize" Value="{DynamicResource FontBody}" />
   </Style>
 
   <!-- Brush outline that follows the pointer in the viewport. -->
@@ -365,7 +366,7 @@
     <Setter Property="Margin" Value="2" />
   </Style>
   <Style Selector="TextBlock.shelfName">
-    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontSize" Value="{DynamicResource FontSmall}" />
     <Setter Property="HorizontalAlignment" Value="Center" />
     <Setter Property="MaxWidth" Value="100" />
   </Style>
@@ -373,17 +374,64 @@
   <!-- Text roles -->
   <Style Selector="TextBlock.mono">
     <Setter Property="FontFamily" Value="{DynamicResource MonoFont}" />
-    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontSize" Value="{DynamicResource FontSmall}" />
+  </Style>
+  <Style Selector="ListBox.rows ListBoxItem /template/ ContentPresenter">
+    <Setter Property="BorderBrush" Value="{DynamicResource DividerBrush}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
   </Style>
   <Style Selector="ListBox.mono">
     <Setter Property="FontFamily" Value="{DynamicResource MonoFont}" />
-    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontSize" Value="{DynamicResource FontSmall}" />
   </Style>
   <Style Selector="TextBlock.muted">
     <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
   </Style>
   <Style Selector="TextBox.compact">
-    <Setter Property="MinHeight" Value="26" />
-    <Setter Property="Padding" Value="6,3" />
+    <Setter Property="MinHeight" Value="{DynamicResource SizeInputCompact}" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="Padding" Value="{DynamicResource SpaceCompact}" />
+  </Style>
+
+  <!-- Settings window: sections on the left, quiet rows, action bar at the bottom. -->
+  <Style Selector="TabControl.settings TabItem">
+    <Setter Property="FontSize" Value="{DynamicResource FontBody}" />
+    <Setter Property="MinHeight" Value="{DynamicResource SizeItem}" />
+    <Setter Property="MinWidth" Value="130" />
+    <Setter Property="Padding" Value="{DynamicResource SpaceTab}" />
+  </Style>
+  <Style Selector="Border.settingRow">
+    <Setter Property="Padding" Value="8,2" />
+    <Setter Property="BorderBrush" Value="{DynamicResource DividerBrush}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Border.settingRow:pointerover">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+  </Style>
+  <Style Selector="Border.dialogFooter">
+    <Setter Property="Padding" Value="{DynamicResource SpaceFooter}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderControlBrush}" />
+    <Setter Property="BorderThickness" Value="0,1,0,0" />
+  </Style>
+
+  <!-- The last row of a group has no line: the next section brings its own (no double lines). -->
+  <Style Selector="StackPanel > ctl|ParameterRow:nth-last-child(1) /template/ Border#PART_Line,
+                   ItemsControl > ContentPresenter:nth-last-child(1) > ctl|ParameterRow /template/ Border#PART_Line,
+                   StackPanel > ctl|ColorField:nth-last-child(1) /template/ Border#PART_Line,
+                   ItemsControl > ContentPresenter:nth-last-child(1) > ctl|ColorField /template/ Border#PART_Line,
+                   StackPanel > ctl|ChoiceField:nth-last-child(1) /template/ Border#PART_Line,
+                   ItemsControl > ContentPresenter:nth-last-child(1) > ctl|ChoiceField /template/ Border#PART_Line,
+                   StackPanel > ctl|ToggleField:nth-last-child(1) /template/ Border#PART_Line,
+                   ItemsControl > ContentPresenter:nth-last-child(1) > ctl|ToggleField /template/ Border#PART_Line,
+                   StackPanel > ctl|TextureField:nth-last-child(1) /template/ Border#PART_Line,
+                   ItemsControl > ContentPresenter:nth-last-child(1) > ctl|TextureField /template/ Border#PART_Line,
+                   StackPanel > ctl|ListRow:nth-last-child(1) /template/ Border#PART_Line,
+                   ItemsControl > ContentPresenter:nth-last-child(1) > ctl|ListRow /template/ Border#PART_Line,
+                   ItemsControl > ListBoxItem:nth-last-child(1) ctl|ListRow /template/ Border#PART_Line">
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector="StackPanel > Border.settingRow:nth-last-child(1)">
+    <Setter Property="BorderThickness" Value="0" />
   </Style>
 </Styles>
