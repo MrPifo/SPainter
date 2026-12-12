@@ -13,7 +13,7 @@ Autor: Sperlich · Version `0.1.0` · nur Windows (D3D12)
 | Was | Wie |
 |---|---|
 | Runtime | .NET 10, C# latest, Nullable + ImplicitUsings, **TreatWarningsAsErrors** |
-| UI | Avalonia 12.2.1, FluentAvaloniaUI 3.1.0, Dock.Avalonia 12.2.0, CommunityToolkit.Mvvm 8.4.2 |
+| UI | Avalonia 12.2.1, FluentAvaloniaUI 3.1.0, CommunityToolkit.Mvvm 8.4.2 |
 | GPU | Vortice.Direct3D11/12 + Dxc (D3D11 via ANGLE-Compositor für Avalonia, D3D12 für Engine/Bake), eigene HLSL-Quellen in `shaders/` |
 | Persistenz | eigene `.spt`-Datei (Document + Mesh), Microsoft.Data.Sqlite nur als Abhängigkeit; Einstellungen als JSON |
 | Distribution | Velopack (Installer, Auto-update, File-Hooks) |
@@ -43,9 +43,11 @@ Core  ← IO / Gpu ← Engine / Rendering ← Application ← App (+ Mcp, Export
 3. **Node-IDs sind stabil, Versionen monoton wachsend.** Caches keyen auf Version, nicht auf Objektidentität.
 4. **Engine ↔ App entkoppelt:** Bildcodecs, Paint-Liefern, Undo-Snapshot-Funktionen werden von oben ins Engine injiziert (Interfaces).
 5. **Dokument `.spt`** = serialisierbarer Stack + Bake-Settings; Geometrie (`MeshData`) ist Runtime-Daten und wird nie im Dokument gespeichert.
-6. **Keine Auto-Bakes.** Mesh Maps entstehen nur durch `StartBake` (Button, F2, MCP). Nach Öffnen, Mesh- oder Auflösungswechsel sind sie neutral, die App zeigt nur den Rebake-Hinweis. Die Maps liegen nicht in der `.spt`.
+6. **Keine Auto-Bakes.** Mesh Maps entstehen nur durch `StartBake` (Button, F2, MCP). Nach Mesh- oder Auflösungswechsel (und ohne gespeicherte Maps) sind sie neutral, die App zeigt nur den Rebake-Hinweis. Fertig gebakte Maps liegen in der `.spt` (gepackt, Bit-Tiefe in `config/behavior.toml`), beim Öffnen kommen sie zurück.
 7. **Shortcuts:** Befehle in `App/Services/Shortcuts.cs`, Standard-Tasten in `config/shortcuts.toml`; Ausführer implementieren `IShortcutHandler`, geändert wird in Settings > Shortcuts.
 8. **Konfiguration** steht in `config/*.toml` (Farben, Größen, Verhalten, technische Grenzen), gelesen über `Core/Config/AppConfig`. Keine neuen festen Werte dieser Art im Code; Regeln in `docs/ui-standard.md`. Nutzer-Einstellungen gewinnen darüber.
+
+9. **Fester Fensteraufbau** (kein Docking): links Texture-Set, Layers und Library; Mitte Werkzeugleiste über 3D- und UV-Ansicht; rechts „Layer | Brush“; unten Statusleiste (History, Log). Nur Spaltenbreiten sind ziehbar (state.json). Stil matt: kräftige Farbe nur an Primärbutton, aktivem Werkzeug und Auswahlstreifen.
 
 ## Ordnerüberblick
 
@@ -105,4 +107,4 @@ Die user-weite `C:\Users\Lion\.claude\CLAUDE.md` gilt immer zusätzlich. Relevan
 
 ---
 
-*Letztes Update: 2026-12-12 – Konfiguration in `config/*.toml`.*
+*Letztes Update: 2026-12-12 – Fester matter Fensteraufbau, Akzent Tannengrün.*

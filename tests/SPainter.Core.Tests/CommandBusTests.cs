@@ -47,7 +47,10 @@ public class CommandBusTests
         _bus.EndInteraction();
         Assert.Equal(1f, Base.Parameters.GetFloat("roughness"));
         Assert.Single(_bus.UndoLabels);
-        Assert.All(_changes, c => Assert.Equal(ChangeKind.Preview, c.Kind));
+        // Ten previews, then one commit without changes (marks the project unsaved).
+        Assert.All(_changes.Take(10), c => Assert.Equal(ChangeKind.Preview, c.Kind));
+        Assert.Equal(ChangeKind.Execute, _changes[10].Kind);
+        Assert.Empty(_changes[10].Changes);
         _bus.Undo();
         Assert.Equal(0.5f, Base.Parameters.GetFloat("roughness"));
         _bus.Redo();

@@ -159,7 +159,7 @@ public sealed partial class ViewportControl
                 return new BrushDab(new Vector3(uv, 0), Math.Max(r, 1e-5f), brush.Flow * (brush.PressureFlow ? pressure : 1), ang);
             }).ToArray();
             _gpu!.Engine.StrokeDabs(uvDabs, AppServices.Brush.ToMaterial(_erasing) with { UvSpace = true }, default);
-            RequestFrame();
+            RedrawStroke();
             return;
         }
         var cam = _renderer!.Camera;
@@ -188,7 +188,14 @@ public sealed partial class ViewportControl
         if (dabs.Count == 0) return;
         var (right, up, fwd) = cam.Axes();
         _gpu.Engine.StrokeDabs(dabs.ToArray(), AppServices.Brush.ToMaterial(_erasing), new StrokeCamera(cam.Position, right, up, fwd));
-        RequestFrame();
+        RedrawStroke();
+    }
+
+    /// <summary>A stroke shows in both views at once.</summary>
+    void RedrawStroke()
+    {
+        AppServices.Viewport?.RequestFrame();
+        AppServices.UvView?.RequestFrame();
     }
 
     PickResult PickAt(Vector2 pos)

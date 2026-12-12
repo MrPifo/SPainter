@@ -1,8 +1,134 @@
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
+using SPainter.App.ViewModels;
+using SPainter.Core.Document;
 
 namespace SPainter.App.Views;
 
+/// <summary>Layer list: add menu, context menu and moving layers by dragging.</summary>
 public partial class LayersView : UserControl
 {
-    public LayersView() => InitializeComponent();
+    const double DragThreshold = 5;
+    LayerItemViewModel? _pressed;
+    Point _start;
+    bool _dragging;
+    ListBoxItem? _marked;
+    LayerItemViewModel? _target;
+    DropPlace _place;
+
+    public LayersView()
+    {
+        InitializeComponent();
+        var add = new MenuFlyout();
+        add.Opening += (_, _) => Fill(add.Items, AddItems());
+        AddButton.Flyout = add;
+        var context = new ContextMenu();
+        context.Opening += (_, _) => Fill(context.Items, ContextItems());
+        List.ContextMenu = context;
+        // Before the list selects: remember the row. After it selected: take the pointer.
+        List.AddHandler(PointerPressedEvent, Pressed, RoutingStrategies.Tunnel);
+        List.AddHandler(PointerPressedEvent, (_, e) => { if (_pressed != null) e.Pointer.Capture(List); }, RoutingStrategies.Bubble, handledEventsToo: true);
+        List.AddHandler(PointerMovedEvent, Moved, RoutingStrategies.Bubble, handledEventsToo: true);
+        List.AddHandler(PointerReleasedEvent, Released, RoutingStrategies.Bubble, handledEventsToo: true);
+        List.PointerCaptureLost += (_, _) => End();
+    }
+
+    LayersToolViewModel? Vm => DataContext as LayersToolViewModel;
+
+    static void Fill(ItemCollection items, IEnumerable<Control> entries)
+    {
+        items.Clear();
+        foreach (var e in entries) items.Add(e);
+    }
+
+    static MenuItem Item(string header, Action action, bool enabled = true)
+    {
+        var item = new MenuItem { Header = header, IsEnabled = enabled };
+        item.Click += (_, _) => action();
+        return item;
+    }
+
+    IEnumerable<Control> AddItems()
+    {
+        if (Vm is not { } vm) yield break;
+        yield return Item("Fill Layer", () => vm.AddFillCommand.Execute(null));
+        yield return Item("Paint Layer", () => vm.AddPaintCommand.Execute(null));
+        yield return Item("Instance of Selected", () => vm.AddInstanceCommand.Execute(null), vm.Selected?.Layer is FillLayer or PaintLayer);
+        yield return Item("Group", () => vm.AddGroupCommand.Execute(null));
+        yield return new Separator();
+        var masks = new MenuItem { Header = "Mask", IsEnabled = vm.Selected != null };
+        foreach (var type in MaskTypes.All) masks.Items.Add(Item(type.DisplayName, () => vm.AddMask(type.TypeId)));
+        yield return masks;
+    }
+
+    IEnumerable<Control> ContextItems()
+    {
+        if (Vm is not { } vm) yield break;
+        var add = new MenuItem { Header = "Add" };
+        foreach (var entry in AddItems()) add.Items.Add(entry);
+        yield return add;
+        if (vm.Selected is not { } row) yield break;
+        yield return new Separator();
+        if (row.Mask is { Type.TypeId: "sp.mask.paint" }) yield return Item("Paint Into Mask", vm.PaintIntoMask);
+        yield return Item(row.Visible ? "Hide" : "Show", () => row.Visible = !row.Visible);
+        if (row.CanCollapse) yield return Item(row.IsCollapsed ? "Expand" : "Collapse", () => row.ToggleCommand.Execute(null));
+        yield return new Separator();
+        yield return Item("Delete", () => vm.RemoveCommand.Execute(null));
+    }
+
+    // ---------- Drag and drop ----------
+
+    void Pressed(object? sender, PointerPressedEventArgs e)
+    {
+        _pressed = null;
+        if (!e.GetCurrentPoint(List).Properties.IsLeftButtonPressed || e.Source is not Visual v) return;
+        if (v.FindAncestorOfType<Button>(true) != null || v.FindAncestorOfType<CheckBox>(true) != null) return;
+        if (v.FindAncestorOfType<ListBoxItem>(true)?.DataContext is not LayerItemViewModel { Mask: null } row) return;
+        _pressed = row;
+        _start = e.GetPosition(List);
+    }
+
+    void Moved(object? sender, PointerEventArgs e)
+    {
+        if (_pressed == null || Vm is not { } vm) return;
+        var pos = e.GetPosition(List);
+        if (!_dragging && Math.Abs(pos.Y - _start.Y) < DragThreshold) return;
+        _dragging = true;
+        Mark(null);
+        _target = null;
+        if ((List.InputHitTest(pos) as Visual)?.FindAncestorOfType<ListBoxItem>(true) is not { DataContext: LayerItemViewModel row } item || !vm.CanDrop(_pressed.Layer, row)) return;
+        var share = e.GetPosition(item).Y / Math.Max(1, item.Bounds.Height);
+        _place = row.IsGroup && share is > 0.3 and < 0.7 ? DropPlace.Into : share < 0.5 ? DropPlace.Above : DropPlace.Below;
+        // A mask row stands for the layer above it in the list.
+        if (row.Mask != null) _place = DropPlace.Below;
+        _target = row;
+        Mark(item);
+    }
+
+    void Released(object? sender, PointerReleasedEventArgs e)
+    {
+        var (layer, target, place) = (_dragging ? _pressed?.Layer : null, _target, _place);
+        End();
+        e.Pointer.Capture(null);
+        if (layer != null && target != null) Vm?.Drop(layer, target, place);
+    }
+
+    void Mark(ListBoxItem? item)
+    {
+        if (_marked != null) foreach (var c in new[] { "dropAbove", "dropBelow", "dropInto" }) _marked.Classes.Remove(c);
+        _marked = item;
+        item?.Classes.Add("drop" + _place);
+    }
+
+    void End()
+    {
+        Mark(null);
+        _pressed = null;
+        _target = null;
+        _dragging = false;
+    }
 }

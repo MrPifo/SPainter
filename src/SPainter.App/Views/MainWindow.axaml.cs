@@ -1,6 +1,7 @@
 using SPainter.Core.Config;
 using System.Diagnostics;
 using Avalonia.Controls;
+using SPainter.App.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
@@ -38,6 +39,7 @@ public partial class MainWindow : Window, IShortcutHandler
         };
         BindShortcuts();
         WireBakeProcess();
+        WireLayout();
         Shortcuts.Changed += BindShortcuts;
         AddHandler(DragDrop.DropEvent, OnDrop);
         AppServices.SessionReplaced += s => DataContext = new MainWindowViewModel(s);
@@ -141,7 +143,7 @@ public partial class MainWindow : Window, IShortcutHandler
         AppServices.BakeActiveChanged += active => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
             BakeLock.IsVisible = active;
-            DockHost.IsEnabled = MenuBar.IsEnabled = !active;
+            WorkArea.IsEnabled = StatusBar.IsEnabled = MenuBar.IsEnabled = !active;
             if (active) UpdateBakeProgress();
             RefreshBakeHint();
         });
@@ -154,7 +156,7 @@ public partial class MainWindow : Window, IShortcutHandler
             e.Handled = true;
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         var hint = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(AppConfig.Behavior.App.HintRefreshMs) };
-        hint.Tick += (_, _) => RefreshBakeHint();
+        hint.Tick += (_, _) => { RefreshBakeHint(); RefreshStatusBar(); };
         hint.Start();
     }
 
@@ -172,7 +174,56 @@ public partial class MainWindow : Window, IShortcutHandler
     }
 
     /// <summary>Subtle hint next to the Bake button when the maps do not match the bake settings.</summary>
-    void RefreshBakeHint() => BakeHint.IsVisible = !AppServices.IsBaking && AppServices.Gpu is { } gpu && gpu.BakeOutdated(Session.Project);
+    void RefreshBakeHint() => BakeHint.IsVisible = OutdatedStatus.IsVisible = !AppServices.IsBaking && AppServices.Gpu is { } gpu && gpu.BakeOutdated(Session.Project);
+
+    void RefreshStatusBar()
+    {
+        var res = Session.ActiveTextureSet.Resolution;
+        ResolutionText.Text = $"{res} x {res}";
+        if (AppServices.Viewport is not { } view) return;
+        VramText.Text = $"VRAM {view.VramMb():0} MB";
+        FpsText.Text = $"{view.Fps()} fps";
+    }
+
+    // ---------- Layout ----------
+
+    /// <summary>Fixed panels; only their sizes can be dragged and are remembered. A tool choice opens the brush settings.</summary>
+    void WireLayout()
+    {
+        ApplyLayout();
+        AppServices.Brush.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(BrushToolViewModel.Tool) && Vm is { } vm && AppServices.Brush.Tool != SPainter.Application.Painting.PaintTool.Navigate) vm.ShowBrush = true;
+        };
+    }
+
+    void ApplyLayout()
+    {
+        var style = AppConfig.Style.Size;
+        var state = AppState.Current;
+        WorkArea.ColumnDefinitions[0].Width = new GridLength(state.LeftWidth > 0 ? state.LeftWidth : style.LeftPanel);
+        WorkArea.ColumnDefinitions[4].Width = new GridLength(state.RightWidth > 0 ? state.RightWidth : style.RightPanel);
+        WorkArea.ColumnDefinitions[2].MinWidth = style.CenterMin;
+        LeftColumn.RowDefinitions[2].Height = new GridLength(state.LibraryHeight > 0 ? state.LibraryHeight : style.Library);
+        var share = state.UvShare is > 0 and < 1 ? state.UvShare : 0.5;
+        ViewSplit.ColumnDefinitions[0].Width = new GridLength(1 - share, GridUnitType.Star);
+        ViewSplit.ColumnDefinitions[2].Width = new GridLength(share, GridUnitType.Star);
+    }
+
+    void OnSplit(object? s, VectorEventArgs e) => AppState.Change(state =>
+    {
+        state.LeftWidth = WorkArea.ColumnDefinitions[0].ActualWidth;
+        state.RightWidth = WorkArea.ColumnDefinitions[4].ActualWidth;
+        state.LibraryHeight = LeftColumn.RowDefinitions[2].ActualHeight;
+        var (a, b) = (ViewSplit.ColumnDefinitions[0].ActualWidth, ViewSplit.ColumnDefinitions[2].ActualWidth);
+        if (a + b > 0) state.UvShare = b / (a + b);
+    });
+
+    void OnResetLayout(object? s, RoutedEventArgs e)
+    {
+        AppState.Change(state => { state.LeftWidth = state.RightWidth = state.LibraryHeight = state.UvShare = 0; });
+        ApplyLayout();
+    }
 
     async void OnCopyMcpConfig(object? s, RoutedEventArgs e)
     {
@@ -239,7 +290,7 @@ public partial class MainWindow : Window, IShortcutHandler
             path = file?.TryGetLocalPath();
             if (path == null) return false;
         }
-        try { Session.Save(path); return true; }
+        try { Session.Save(path); ToastHost.Show($"Saved {Path.GetFileName(path)}"); return true; }
         catch (Exception e)
         {
             AppServices.Log<MainWindow>().LogError(e, "Save failed: {Path}", path);

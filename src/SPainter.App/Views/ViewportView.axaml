@@ -4,34 +4,46 @@
              xmlns:ctl="using:SPainter.App.Controls"
              xmlns:vp="using:SPainter.App.Viewport"
              x:Class="SPainter.App.Views.ViewportView"
-             x:DataType="vm:ViewportDocumentViewModel">
+             x:DataType="vm:MainWindowViewModel">
   <Grid>
-    <vp:ViewportControl x:Name="Viewport" Session="{Binding Session}" Is2D="{Binding Is2D}" Focusable="True" />
+    <vp:ViewportControl x:Name="Viewport" Session="{Binding Session}" Focusable="True" />
     <Canvas IsHitTestVisible="False">
       <Ellipse x:Name="BrushCursor" Classes="brushCursor" IsVisible="False" />
     </Canvas>
     <!-- Overlays are normal Avalonia controls on top of the D3D12 image (no airspace issue). -->
     <Border HorizontalAlignment="Left" VerticalAlignment="Top" Classes="overlayCard">
-      <StackPanel Orientation="Horizontal" Spacing="8">
-        <ctl:AccentComboBox x:Name="EnvBox" Size="Small" MinWidth="110" ToolTip.Tip="Environment" />
-        <ctl:AccentComboBox x:Name="ToneBox" Size="Small" MinWidth="100" ToolTip.Tip="Tonemapper" />
+      <StackPanel Orientation="Horizontal" Spacing="6">
         <ctl:AccentComboBox x:Name="ViewBox" Size="Small" MinWidth="120" ToolTip.Tip="Channel view" />
-        <TextBlock Text="Exposure" VerticalAlignment="Center" Classes="muted" />
-        <Slider x:Name="ExposureSlider" Width="100" Minimum="-4" Maximum="4" Value="0" VerticalAlignment="Center" />
-        <ctl:AccentButton x:Name="SunToggle" Size="Small" IsToggle="True" IsChecked="True" Content="Sun" ToolTip.Tip="Sun light with ray-traced shadows" />
-        <TextBlock Text="Power" VerticalAlignment="Center" Classes="muted" />
-        <Slider x:Name="SunSlider" Width="80" Minimum="0" Maximum="8" Value="1.5" VerticalAlignment="Center" ToolTip.Tip="Sun intensity" />
-        <TextBlock Text="Sun Rot" VerticalAlignment="Center" Classes="muted" />
-        <Slider x:Name="SunRotSlider" Width="90" Minimum="0" Maximum="6.283" Value="0.9" VerticalAlignment="Center" ToolTip.Tip="Sun direction around the model" />
-        <ctl:AccentButton x:Name="ShadowToggle" Size="Small" IsToggle="True" IsChecked="True" Content="Ground" ToolTip.Tip="Shadow catcher: shadow and contact darkening on an invisible ground" />
-        <ctl:AccentButton x:Name="FxaaToggle" Size="Small" IsToggle="True" IsChecked="True" Content="FXAA" ToolTip.Tip="FXAA anti-aliasing on top of 4x MSAA" />
-        <ctl:AccentButton x:Name="AoToggle" Size="Small" IsToggle="True" IsChecked="True" Content="AO" ToolTip.Tip="Baked mesh ambient occlusion in the viewport (export is not affected)" />
+        <ctl:AccentButton x:Name="LookButton" Size="Small" Icon="view" Content="Environment">
+          <ctl:AccentButton.Flyout>
+            <Flyout Placement="BottomEdgeAlignedLeft">
+              <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" Width="260">
+                <TextBlock Grid.Row="0" Text="Sky" Classes="muted" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <ctl:AccentComboBox x:Name="EnvBox" Grid.Column="1" Size="Small" HorizontalAlignment="Stretch" />
+                <TextBlock Grid.Row="1" Text="Tonemapper" Classes="muted" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <ctl:AccentComboBox x:Name="ToneBox" Grid.Row="1" Grid.Column="1" Size="Small" HorizontalAlignment="Stretch" Margin="0,6,0,0" />
+                <TextBlock Grid.Row="2" Text="Exposure" Classes="muted" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <Slider x:Name="ExposureSlider" Grid.Row="2" Grid.Column="1" Minimum="-4" Maximum="4" Value="0" />
+                <TextBlock Grid.Row="3" Text="Sun power" Classes="muted" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <Slider x:Name="SunSlider" Grid.Row="3" Grid.Column="1" Minimum="0" Maximum="8" Value="1.5" />
+                <TextBlock Grid.Row="4" Text="Sun turn" Classes="muted" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <Slider x:Name="SunRotSlider" Grid.Row="4" Grid.Column="1" Minimum="0" Maximum="6.283" Value="0.9" />
+                <WrapPanel Grid.Row="5" Grid.ColumnSpan="2" ItemSpacing="4" LineSpacing="4" Margin="0,8,0,0">
+                  <ctl:AccentButton x:Name="SunToggle" Size="Small" IsToggle="True" IsChecked="True" Content="Sun" ToolTip.Tip="Sun light with ray-traced shadows" />
+                  <ctl:AccentButton x:Name="ShadowToggle" Size="Small" IsToggle="True" IsChecked="True" Content="Ground" ToolTip.Tip="Shadow catcher: shadow and contact darkening on an invisible ground" />
+                  <ctl:AccentButton x:Name="FxaaToggle" Size="Small" IsToggle="True" IsChecked="True" Content="FXAA" ToolTip.Tip="FXAA anti-aliasing on top of 4x MSAA" />
+                  <ctl:AccentButton x:Name="AoToggle" Size="Small" IsToggle="True" IsChecked="True" Content="AO" ToolTip.Tip="Baked mesh ambient occlusion in the viewport (export is not affected)" />
+                </WrapPanel>
+              </Grid>
+            </Flyout>
+          </ctl:AccentButton.Flyout>
+        </ctl:AccentButton>
       </StackPanel>
     </Border>
     <Border x:Name="PerfPanel" HorizontalAlignment="Right" VerticalAlignment="Top" Classes="overlayCard" IsHitTestVisible="False">
       <TextBlock x:Name="PerfText" Classes="mono" />
     </Border>
-    <ctl:InfoTip HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="12,10" Title="Camera"
+    <ctl:InfoTip x:Name="CameraTip" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="12,10" Title="Camera"
                  Text="Right drag: orbit around the anchor point. Middle drag: move. Wheel: zoom. Double right click: set the anchor point." />
   </Grid>
 </UserControl>

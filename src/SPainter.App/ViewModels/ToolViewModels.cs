@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Dock.Model.Mvvm.Controls;
 using SPainter.App.Controls;
 using SPainter.App.Services;
 using SPainter.Application;
@@ -11,33 +10,46 @@ using SPainter.Core.Parameters;
 
 namespace SPainter.App.ViewModels;
 
-public sealed partial class ViewportDocumentViewModel(EditorSession session, bool is2D = false) : Document
-{
-    public EditorSession Session { get; } = session;
-    /// <summary>2D UV view of the active texture set.</summary>
-    public bool Is2D { get; } = is2D;
-}
-
-public sealed partial class LayerItemViewModel(Layer layer, int depth, EditorSession session) : ObservableObject
+/// <summary>One row of the layer list: a layer, or (indented below it) one of its mask effects.</summary>
+public sealed partial class LayerItemViewModel(Layer layer, MaskEffect? mask, int depth, EditorSession session, Action<Layer> toggle) : ObservableObject
 {
     public Layer Layer { get; } = layer;
-    public string Name => Layer.Name;
-    public string Kind => (Layer switch { GroupLayer => "Group", FillLayer => "Fill", PaintLayer => "Paint", InstanceLayer => "Instance", _ => "Layer" })
-                          + (Layer.Masks.Count > 0 ? $" · {Layer.Masks.Count} mask" : "") + (Layer.IsAnchor ? " · anchor" : "");
-    /// <summary>Indent for layers inside groups.</summary>
-    public Avalonia.Thickness Indent => new(depth * 16, 0, 0, 0);
+    public MaskEffect? Mask { get; } = mask;
+    public string Name => Mask?.Name ?? Layer.Name;
+    public string Icon => "/Assets/icons/" + (Mask != null ? "contrast" : Layer switch { GroupLayer => "folder", PaintLayer => "paintbrush", InstanceLayer => "link", _ => "paint-bucket" }) + ".svg";
+    /// <summary>Only what differs from normal, so the list stays quiet.</summary>
+    public string Detail
+    {
+        get
+        {
+            var opacity = Mask?.Opacity ?? Layer.Opacity;
+            var text = opacity < 0.995f ? $"{opacity * 100:0}%" : "";
+            if (Mask != null) return $"{Mask.Blend} {text}".TrimEnd();
+            return Layer.IsAnchor ? $"anchor {text}".TrimEnd() : text;
+        }
+    }
+    public bool IsGroup => Mask == null && Layer is GroupLayer;
+    public bool IsEffect => Mask != null;
+    public bool CanCollapse => Mask == null && (Layer is GroupLayer || Layer.Masks.Count > 0);
+    public bool IsCollapsed => CanCollapse && LayersToolViewModel.IsCollapsed(Layer);
+    /// <summary>Indent for layers inside groups; effects hang below the eye of their layer.</summary>
+    public Avalonia.Thickness Indent => new(IsEffect ? (depth - 1) * 16 + 11 : depth * 16, 0, 0, 0);
+    [RelayCommand] void Toggle() { if (CanCollapse) toggle(Layer); }
 
     public bool Visible
     {
-        get => Layer.Visible;
-        set { if (value != Layer.Visible) session.Bus.Execute(LayerCommands.SetVisible(Layer, value)); }
+        get => Mask?.Visible ?? Layer.Visible;
+        set { if (value != Visible) session.Bus.Execute(Mask != null ? LayerCommands.SetMaskVisible(Mask, value) : LayerCommands.SetVisible(Layer, value)); }
     }
 
-    public void Refresh() { OnPropertyChanged(nameof(Name)); OnPropertyChanged(nameof(Visible)); OnPropertyChanged(nameof(Kind)); }
+    public void Refresh() { OnPropertyChanged(nameof(Name)); OnPropertyChanged(nameof(Visible)); OnPropertyChanged(nameof(Detail)); }
 }
 
-/// <summary>Layer stack of the active texture set, top layer first (like Substance Painter). Groups show their children indented.</summary>
-public sealed partial class LayersToolViewModel : Tool
+/// <summary>Where a dragged layer lands relative to the row under the pointer.</summary>
+public enum DropPlace { Above, Below, Into }
+
+/// <summary>Layer stack of the active texture set, top layer first (like Substance Painter). Groups and effects show indented and can be collapsed.</summary>
+public sealed partial class LayersToolViewModel : ObservableObject
 {
     readonly EditorSession _session;
     bool _syncing;
@@ -49,23 +61,42 @@ public sealed partial class LayersToolViewModel : Tool
         _session = session;
         session.Bus.Changed += set =>
         {
+            // A new effect must not stay hidden in a collapsed layer.
+            foreach (var c in set.Changes) if (c is NodeAdded { Node: MaskEffect { Parent: Layer owner } }) SetCollapsed(owner, false);
             if (set.Changes.Any(c => c is NodeAdded or NodeRemoved or NodeMoved or MeshReplaced)) Rebuild();
             else foreach (var i in Items) i.Refresh();
         };
-        session.SelectionChanged += Rebuild;
+        // Only another texture set needs new rows: rebuilding on every click would break dragging.
+        session.SelectionChanged += () => { if (_shown != session.ActiveTextureSet) Rebuild(); else SyncSelection(); };
+        Rebuild();
+    }
+
+    TextureSet? _shown;
+    static string CollapseKey(Layer l) => "layer:" + l.Id.Value;
+    public static bool IsCollapsed(Layer l) => AppState.Current.Collapsed.Contains(CollapseKey(l));
+    void SetCollapsed(Layer l, bool collapsed)
+    {
+        if (collapsed == IsCollapsed(l)) return;
+        AppState.Change(s => { if (collapsed) s.Collapsed.Add(CollapseKey(l)); else s.Collapsed.Remove(CollapseKey(l)); });
+        // A hidden effect cannot stay selected.
+        if (collapsed && _session.ActiveMask is { } m && m.Parent == l) _session.SelectMask(null);
         Rebuild();
     }
 
     void Rebuild()
     {
+        _shown = _session.ActiveTextureSet;
         _syncing = true;
         Items.Clear();
         void Add(ILayerContainer c, int depth)
         {
             foreach (var l in Enumerable.Reverse(c.Layers))
             {
-                Items.Add(new LayerItemViewModel(l, depth, _session));
-                if (l is GroupLayer g) Add(g, depth + 1);
+                void Toggle(Layer layer) => SetCollapsed(layer, !IsCollapsed(layer));
+                Items.Add(new LayerItemViewModel(l, null, depth, _session, Toggle));
+                if (IsCollapsed(l)) continue;
+                foreach (var m in Enumerable.Reverse(l.Masks)) Items.Add(new LayerItemViewModel(l, m, depth + 1, _session, Toggle));
+                if (l is GroupLayer open) Add(open, depth + 1);
             }
         }
         Add(_session.ActiveTextureSet.Stack, 0);
@@ -76,16 +107,23 @@ public sealed partial class LayersToolViewModel : Tool
     void SyncSelection()
     {
         _syncing = true;
-        Selected = Items.FirstOrDefault(i => i.Layer == _session.ActiveLayer);
+        Selected = Items.FirstOrDefault(i => i.Layer == _session.ActiveLayer && i.Mask == _session.ActiveMask);
         _syncing = false;
     }
 
-    partial void OnSelectedChanged(LayerItemViewModel? value) { if (!_syncing) _session.Select(value?.Layer); }
+    partial void OnSelectedChanged(LayerItemViewModel? value)
+    {
+        if (_syncing || value == null) return;
+        if (value.Mask != null) { _session.SelectMask(value.Mask); return; }
+        // Back from a mask to its layer: Select alone would keep the mask as paint target.
+        _session.SelectMask(null);
+        _session.Select(value.Layer);
+    }
 
     /// <summary>New layers go above the selection, into the selected group, or on top.</summary>
     (ILayerContainer Container, int Index) InsertPoint()
     {
-        if (Selected?.Layer is GroupLayer g) return (g, -1);
+        if (Selected?.Layer is GroupLayer g) { SetCollapsed(g, false); return (g, -1); }
         if (Selected?.Layer.Parent is ILayerContainer c) return (c, c.Layers.IndexOf(Selected.Layer) + 1);
         return (_session.ActiveTextureSet.Stack, -1);
     }
@@ -127,23 +165,64 @@ public sealed partial class LayersToolViewModel : Tool
     void Remove()
     {
         if (Selected == null) return;
+        if (Selected.Mask is { } mask) { _session.Bus.Execute(new RemoveMaskCommand(mask)); return; }
         if (Selected.Layer.Parent == _session.ActiveTextureSet.Stack && _session.ActiveTextureSet.Stack.Layers.Count == 1) return;
         _session.Bus.Execute(new RemoveLayerCommand(Selected.Layer));
     }
 
-    [RelayCommand] void MoveUp() => Move(+1);
-    [RelayCommand] void MoveDown() => Move(-1);
-
-    void Move(int step)
+    public void AddMask(string typeId)
     {
-        if (Selected?.Layer is not { Parent: ILayerContainer c } layer) return;
-        var to = c.Layers.IndexOf(layer) + step;
-        if (to >= 0 && to < c.Layers.Count) _session.Bus.Execute(new MoveLayerCommand(layer, to));
+        if (Selected?.Layer is not { } layer) return;
+        var mask = MaskEffect.Create(typeId);
+        _session.Bus.Execute(new AddMaskCommand(layer, mask));
+        _session.SelectMask(mask);
+    }
+
+    public void PaintIntoMask()
+    {
+        if (Selected?.Mask is not { } mask) return;
+        _session.SelectMask(mask);
+        Services.AppServices.Brush.Tool = SPainter.Application.Painting.PaintTool.Paint;
+    }
+
+    static bool Contains(Layer outer, Layer inner)
+    {
+        for (var n = (Node?)inner; n != null; n = n.Parent)
+            if (n == outer) return true;
+        return false;
+    }
+
+    public bool CanDrop(Layer layer, LayerItemViewModel target) => !Contains(layer, target.Layer);
+
+    /// <summary>Drag and drop: the list shows the top layer first, the stack counts from the bottom.</summary>
+    public void Drop(Layer layer, LayerItemViewModel target, DropPlace place)
+    {
+        if (!CanDrop(layer, target) || layer.Parent is not ILayerContainer source) return;
+        var row = target.Layer;
+        ILayerContainer into;
+        int index;
+        // Below an open group means: at the top inside it.
+        if (row is GroupLayer g && (place == DropPlace.Into || (place == DropPlace.Below && target.Mask == null && !IsCollapsed(g) && g.Layers.Count > 0)))
+        {
+            SetCollapsed(g, false);
+            (into, index) = (g, g.Layers.Count - (source == g ? 1 : 0));
+        }
+        else
+        {
+            if (row.Parent is not ILayerContainer c) return;
+            into = c;
+            index = c.Layers.IndexOf(row) + (place == DropPlace.Above && target.Mask == null ? 1 : 0);
+            if (c == source && c.Layers.IndexOf(layer) < index) index--;
+        }
+        if (into == source && source.Layers.IndexOf(layer) == index) return;
+        _session.Bus.Execute(new MoveLayerCommand(layer, index, into));
+        _session.Select(layer);
+        SyncSelection();
     }
 }
 
 /// <summary>Properties of the selected layer: layer settings, channels, mask effects. Generated from the schemas.</summary>
-public sealed partial class PropertiesToolViewModel : Tool
+public sealed partial class PropertiesToolViewModel : ObservableObject
 {
     readonly EditorSession _session;
     public ObservableCollection<PropertyRowViewModel> Rows { get; } = [];
@@ -186,6 +265,13 @@ public sealed partial class PropertiesToolViewModel : Tool
     {
         var layer = _session.ActiveLayer;
         var s = _session;
+        if (layer != null && s.ActiveMask is { } effect && layer.Masks.Contains(effect))
+        {
+            Rows.Add(new SectionViewModel(effect.Name, HeaderKind.Title));
+            Rows.Add(new SectionViewModel($"Effect on {layer.Name}"));
+            AddEffectRows(effect);
+            return;
+        }
         Rows.Add(new SectionViewModel(layer?.Name ?? "No layer selected", HeaderKind.Title));
         if (layer == null) return;
         Rows.Add(new SectionViewModel("Layer"));
@@ -214,14 +300,16 @@ public sealed partial class PropertiesToolViewModel : Tool
             foreach (var d in schema.Where(d => d.Type == ParameterType.Texture || imageSettings.Contains(d.Id))) Rows.Add(RowFor(fill, d));
         }
         Rows.Add(new SectionViewModel("Mask"));
-        foreach (var m in Enumerable.Reverse(layer.Masks))
-        {
-            Rows.Add(new MaskHeaderViewModel(s, m));
-            Rows.Add(ChoiceViewModel.ForEnum(s, "Blend", "How this effect combines with the effects below.", () => m.Blend, b => LayerCommands.SetMaskBlend(m, b)));
-            Rows.Add(new NumberViewModel(s, "Opacity", "Strength of this effect.", 0, 1, () => m.Opacity, v => LayerCommands.SetMaskOpacity(m, (float)v)));
-            foreach (var d in m.Parameters.Schema.Parameters) Rows.Add(RowFor(m, d));
-        }
+        foreach (var m in Enumerable.Reverse(layer.Masks)) AddEffectRows(m);
         Rows.Add(new AddMaskViewModel(s, layer));
+    }
+
+    void AddEffectRows(MaskEffect m)
+    {
+        Rows.Add(new MaskHeaderViewModel(_session, m));
+        Rows.Add(ChoiceViewModel.ForEnum(_session, "Blend", "How this effect combines with the effects below.", () => m.Blend, b => LayerCommands.SetMaskBlend(m, b)));
+        Rows.Add(new NumberViewModel(_session, "Opacity", "Strength of this effect.", 0, 1, () => m.Opacity, v => LayerCommands.SetMaskOpacity(m, (float)v)));
+        foreach (var d in m.Parameters.Schema.Parameters) Rows.Add(RowFor(m, d));
     }
 
     PropertyRowViewModel RowFor(IParameterOwner owner, ParameterDescriptor d) => d.Type switch
@@ -254,7 +342,7 @@ public sealed partial class PartItemViewModel(MeshPartNode part, EditorSession s
 }
 
 /// <summary>Texture sets (one per material slot) and mesh parts of the loaded model.</summary>
-public sealed partial class TextureSetsToolViewModel : Tool
+public sealed partial class TextureSetsToolViewModel : ObservableObject
 {
     readonly EditorSession _session;
     bool _syncing;
@@ -307,7 +395,7 @@ public sealed partial class TextureSetsToolViewModel : Tool
     }
 }
 
-public sealed partial class HistoryToolViewModel : Tool
+public sealed partial class HistoryToolViewModel : ObservableObject
 {
     readonly EditorSession _session;
     public ObservableCollection<string> Entries { get; } = [];
@@ -327,7 +415,7 @@ public sealed partial class HistoryToolViewModel : Tool
     }
 }
 
-public sealed partial class LogToolViewModel : Tool
+public sealed partial class LogToolViewModel : ObservableObject
 {
     public ObservableCollection<string> Entries => AppServices.UiLog.Entries;
 }

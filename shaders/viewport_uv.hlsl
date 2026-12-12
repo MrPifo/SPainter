@@ -75,4 +75,4 @@ WireOut VSUvWire(uint id : SV_VertexID)
 }
 
 [RootSignature(SP_RS)]
-float4 PSUvWire(WireOut i) : SV_Target { return float4(0.0, 0.55, 0.56, 1) * 0.9; }
+float4 PSUvWire(WireOut i) : SV_Target { return float4(0.30, 0.31, 0.34, 1) * 0.35; }

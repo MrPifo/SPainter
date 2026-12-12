@@ -15,6 +15,13 @@ public partial class ViewportView : UserControl
 {
     readonly DispatcherTimer _perfTimer = new() { Interval = TimeSpan.FromMilliseconds(AppConfig.Behavior.App.StatsRefreshMs) };
 
+    /// <summary>UV view: only the channel dropdown; environment and performance belong to the 3D side.</summary>
+    public bool Is2D
+    {
+        get => Viewport.Is2D;
+        set { Viewport.Is2D = value; LookButton.IsVisible = CameraTip.IsVisible = !value; }
+    }
+
     public ViewportView()
     {
         InitializeComponent();
@@ -34,18 +41,15 @@ public partial class ViewportView : UserControl
             ViewportPrefs.Change(p => p.Environment = entry.Name);
             await gpu.SetEnvironmentAsync(entry);
             Viewport.RequestFrame();
+            AppServices.UvView?.RequestFrame();
         };
         ToneBox.ItemsSource = Enum.GetNames<Tonemapper>();
         ViewBox.ItemsSource = Enum.GetNames<ViewMode>();
         ViewBox.SelectedIndex = System.Environment.GetEnvironmentVariable("SPAINTER_VIEW") is { } v && Enum.TryParse<ViewMode>(v, out var vm) ? (int)vm : 0;
         Viewport.Edit(s => s.View = (ViewMode)ViewBox.SelectedIndex);
         ApplyPrefs(ViewportPrefs.Current);
-        ToneBox.SelectionChanged += (_, _) =>
-        {
-            var t = Enum.Parse<Tonemapper>((string)ToneBox.SelectedItem!);
-            Viewport.Edit(s => s.Tonemapper = t);
-            ViewportPrefs.Change(p => p.Tonemapper = t.ToString());
-        };
+        ViewportPrefs.Changed += () => ApplyLook(ViewportPrefs.Current);
+        ToneBox.SelectionChanged += (_, _) => ViewportPrefs.Change(p => p.Tonemapper = (string)ToneBox.SelectedItem!);
         ViewBox.SelectionChanged += (_, _) => Viewport.Edit(s => s.View = Enum.Parse<ViewMode>((string)ViewBox.SelectedItem!));
         AppServices.ViewRequested += m => Dispatcher.UIThread.Post(() => ViewBox.SelectedItem = m.ToString());
         // During a bake the views follow the map that is baking, afterwards they return to what the user had chosen.
@@ -60,37 +64,17 @@ public partial class ViewportView : UserControl
             else if (beforeBake != null) { ViewBox.SelectedItem = beforeBake; beforeBake = null; }
         });
         AppServices.BakeProgressChanged += () => Dispatcher.UIThread.Post(ShowBakingMap);
-        ExposureSlider.ValueChanged += (_, e) => { Viewport.Edit(s => s.Exposure = (float)e.NewValue); ViewportPrefs.Change(p => p.Exposure = (float)e.NewValue); };
-        SunRotSlider.ValueChanged += (_, e) => { Viewport.Edit(s => s.SunAzimuth = (float)e.NewValue); ViewportPrefs.Change(p => p.SunAzimuth = (float)e.NewValue); };
-        SunToggle.PropertyChanged += (_, e) =>
-        {
-            if (e.Property != AccentButton.IsCheckedProperty) return;
-            Viewport.Edit(s => s.SunEnabled = SunToggle.IsChecked);
-            ViewportPrefs.Change(p => p.SunEnabled = SunToggle.IsChecked);
-        };
-        SunSlider.ValueChanged += (_, e) => { Viewport.Edit(s => s.SunIntensity = (float)e.NewValue); ViewportPrefs.Change(p => p.SunIntensity = (float)e.NewValue); };
-        FxaaToggle.PropertyChanged += (_, e) =>
-        {
-            if (e.Property != AccentButton.IsCheckedProperty) return;
-            Viewport.Edit(s => s.Fxaa = FxaaToggle.IsChecked);
-            ViewportPrefs.Change(p => p.Fxaa = FxaaToggle.IsChecked);
-        };
-        AoToggle.PropertyChanged += (_, e) =>
-        {
-            if (e.Property != AccentButton.IsCheckedProperty) return;
-            Viewport.Edit(s => s.AoStrength = AoToggle.IsChecked ? 1 : 0);
-            ViewportPrefs.Change(p => p.AoEnabled = AoToggle.IsChecked);
-        };
-        ShadowToggle.PropertyChanged += (_, e) =>
-        {
-            if (e.Property != AccentButton.IsCheckedProperty) return;
-            Viewport.Edit(s => s.ShadowCatcher = ShadowToggle.IsChecked);
-            ViewportPrefs.Change(p => p.ShadowCatcher = ShadowToggle.IsChecked);
-        };
+        ExposureSlider.ValueChanged += (_, e) => ViewportPrefs.Change(p => p.Exposure = (float)e.NewValue);
+        SunSlider.ValueChanged += (_, e) => ViewportPrefs.Change(p => p.SunIntensity = (float)e.NewValue);
+        SunRotSlider.ValueChanged += (_, e) => ViewportPrefs.Change(p => p.SunAzimuth = (float)e.NewValue);
+        SunToggle.PropertyChanged += (_, e) => { if (e.Property == AccentButton.IsCheckedProperty) ViewportPrefs.Change(p => p.SunEnabled = SunToggle.IsChecked); };
+        FxaaToggle.PropertyChanged += (_, e) => { if (e.Property == AccentButton.IsCheckedProperty) ViewportPrefs.Change(p => p.Fxaa = FxaaToggle.IsChecked); };
+        AoToggle.PropertyChanged += (_, e) => { if (e.Property == AccentButton.IsCheckedProperty) ViewportPrefs.Change(p => p.AoEnabled = AoToggle.IsChecked); };
+        ShadowToggle.PropertyChanged += (_, e) => { if (e.Property == AccentButton.IsCheckedProperty) ViewportPrefs.Change(p => p.ShadowCatcher = ShadowToggle.IsChecked); };
         _perfTimer.Tick += (_, _) =>
         {
             var vm = (TopLevel.GetTopLevel(this)?.DataContext as MainWindowViewModel);
-            PerfPanel.IsVisible = vm?.PerfVisible ?? false;
+            PerfPanel.IsVisible = !Is2D && (vm?.PerfVisible ?? false);
             if (PerfPanel.IsVisible) PerfText.Text = Viewport.PerfReport();
         };
     }
@@ -113,12 +97,15 @@ public partial class ViewportView : UserControl
         ShadowToggle.IsChecked = p.ShadowCatcher;
         AoToggle.IsChecked = p.AoEnabled;
         FxaaToggle.IsChecked = p.Fxaa;
-        Viewport.Edit(s =>
-        {
-            s.Tonemapper = tone; s.Exposure = p.Exposure; s.SunEnabled = p.SunEnabled; s.SunIntensity = p.SunIntensity;
-            s.SunAzimuth = p.SunAzimuth; s.ShadowCatcher = p.ShadowCatcher; s.AoStrength = p.AoEnabled ? 1 : 0; s.Fxaa = p.Fxaa;
-        });
+        ApplyLook(p);
     }
+
+    void ApplyLook(ViewportPrefs p) => Viewport.Edit(s =>
+    {
+        s.Tonemapper = Enum.TryParse<Tonemapper>(p.Tonemapper, out var t) ? t : Tonemapper.Neutral;
+        s.Exposure = p.Exposure; s.SunEnabled = p.SunEnabled; s.SunIntensity = p.SunIntensity; s.SunAzimuth = p.SunAzimuth;
+        s.ShadowCatcher = p.ShadowCatcher; s.AoStrength = p.AoEnabled ? 1 : 0; s.Fxaa = p.Fxaa;
+    });
 
     /// <summary>Built-in skies plus the .hdr files of the HDRI folder. Keeps the current choice when the folder changes.</summary>
     void FillEnvironments()

@@ -39,6 +39,9 @@ public static class AccentTheme
         // The default keeps the exact tones from theme.toml; other accents derive theirs.
         Color Tone(string name, Color derived) => isDefault ? Avalonia.Media.Color.Parse(Token(name)) : derived;
         Set(app, "Accent", _color);
+        // Text on the accent: light on the muted tones, dark on bright ones.
+        var bright = 0.299 * _color.R + 0.587 * _color.G + 0.114 * _color.B > 150;
+        Set(app, "OnAccent", Avalonia.Media.Color.Parse(bright ? AppConfig.Theme.Button["ButtonTextDarker"] : AppConfig.Theme.Text["OnAccent"]));
         Set(app, "AccentDark", Tone("AccentDark", Mix(_color, Colors.Black, 0.23)));
         Set(app, "AccentTint", Tone("AccentTint", Mix(panel, _color, 0.20)));
         Set(app, "AccentTint2", Tone("AccentTint2", Mix(panel, _color, 0.19)));

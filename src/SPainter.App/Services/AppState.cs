@@ -13,6 +13,12 @@ public sealed class AppState
     /// <summary>Sections the user collapsed (see Controls/Section.cs).</summary>
     public HashSet<string> Collapsed { get; set; } = [];
 
+    /// <summary>Column widths, library height and 3D/UV split the user dragged. 0 = default from style.toml.</summary>
+    public double LeftWidth { get; set; }
+    public double RightWidth { get; set; }
+    public double LibraryHeight { get; set; }
+    public double UvShare { get; set; }
+
     public static int MaxRecent { get; } = AppConfig.Behavior.App.RecentFiles;
     static readonly JsonStore<AppState> Store = new("state.json");
     public static AppState Current => Store.Value;

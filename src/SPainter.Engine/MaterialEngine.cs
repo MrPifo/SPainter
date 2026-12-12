@@ -41,6 +41,7 @@ public sealed class SetMaps : IDisposable
     internal string? StructKey;
     /// <summary>The bake was cancelled before it finished: the maps are partly filled.</summary>
     public bool BakeIncomplete { get; internal set; }
+    internal long BakeStamp { get; set; }
     internal long CompositedSignature = -1;
     internal int ShaderStamp = -1;
     /// <summary>Set while painting: the pixels changed but no document version did yet.</summary>
@@ -161,7 +162,7 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         {
             RasterStep(set, maps);
             BuildNearest(maps);
-            if (model) ResetMeshMaps(maps);
+            if (model) { ResetMeshMaps(maps); RestoreBake(set, maps); }
             maps.StructKey = StructKey();
             maps.ShaderStamp = _stamp;
             maps.CompositedSignature = -1;

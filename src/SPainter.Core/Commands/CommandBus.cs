@@ -85,6 +85,8 @@ public sealed class CommandBus
         }
         if (_groups.Count > 0) _groups.Peek().Add(i);
         else Push(i);
+        // The values were already previewed; this tells listeners (unsaved mark, history) that they are now committed.
+        Changed?.Invoke(new ChangeSet([], CommandOrigin.Ui, i.Label, ChangeKind.Execute));
     }
 
     public bool Undo()

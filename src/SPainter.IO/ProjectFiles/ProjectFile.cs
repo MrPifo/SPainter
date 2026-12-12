@@ -25,7 +25,7 @@ public static class ProjectFile
 
     public static void Save(Project project, string path) => Save(project, path, []);
 
-    public static void Save(Project project, string path, IReadOnlyCollection<PaintData> paint)
+    public static void Save(Project project, string path, IReadOnlyCollection<PaintData> paint, IReadOnlyCollection<BakeData>? bakes = null)
     {
         var tmp = path + ".tmp";
         if (File.Exists(tmp)) File.Delete(tmp);
@@ -36,6 +36,8 @@ public static class ProjectFile
             Exec(db, "CREATE TABLE mesh(id INTEGER PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL, hash TEXT NOT NULL, data BLOB NOT NULL)");
             Exec(db, "CREATE TABLE resources(path TEXT PRIMARY KEY, hash TEXT NOT NULL, name TEXT NOT NULL, data BLOB NOT NULL)");
             Exec(db, "CREATE TABLE paint(target TEXT NOT NULL, texture INTEGER NOT NULL, size INTEGER NOT NULL, mask INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(target, texture))");
+            Exec(db, "CREATE TABLE bake(set_name TEXT PRIMARY KEY, size INTEGER NOT NULL, gain REAL NOT NULL, settings TEXT NOT NULL)");
+            Exec(db, "CREATE TABLE bake_map(set_name TEXT NOT NULL, map INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(set_name, map))");
             using var tx = db.BeginTransaction();
             Exec(db, "INSERT INTO meta VALUES('schema', $v)", ("$v", SchemaVersion.ToString()));
             Exec(db, "INSERT INTO meta VALUES('app', $v)", ("$v", "SPainter " + typeof(ProjectFile).Assembly.GetName().Version?.ToString(3)));
@@ -56,6 +58,11 @@ public static class ProjectFile
             foreach (var p in paint)
                 for (var i = 0; i < p.Textures.Length; i++)
                     Exec(db, "INSERT INTO paint VALUES($t, $i, $s, $m, $d)", ("$t", p.Target.ToString()), ("$i", i), ("$s", p.Size), ("$m", p.IsMask ? 1 : 0), ("$d", Compress(p.Textures[i])));
+            foreach (var b in bakes ?? [])
+            {
+                Exec(db, "INSERT INTO bake VALUES($n, $s, $g, $j)", ("$n", b.Set), ("$s", b.Size), ("$g", b.CurvatureGain), ("$j", b.Settings));
+                for (var i = 0; i < b.Maps.Length; i++) Exec(db, "INSERT INTO bake_map VALUES($n, $i, $d)", ("$n", b.Set), ("$i", i), ("$d", b.Maps[i]));
+            }
             tx.Commit();
         }
         SqliteConnection.ClearAllPools();
@@ -106,6 +113,31 @@ public static class ProjectFile
             project.Mesh.SourcePath = meshPath;
         }
         return (project, paint);
+    }
+
+    /// <summary>The baked mesh maps of the file (none for files saved before they were stored).</summary>
+    public static List<BakeData> LoadBakes(string path)
+    {
+        var bakes = new List<BakeData>();
+        using (var db = Open(path, readOnly: true))
+        {
+            if (Scalar(db, "SELECT name FROM sqlite_master WHERE type='table' AND name='bake'") == null) return bakes;
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = "SELECT set_name, size, gain, settings FROM bake";
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                using var mc = db.CreateCommand();
+                mc.CommandText = "SELECT data FROM bake_map WHERE set_name=$n ORDER BY map";
+                mc.Parameters.AddWithValue("$n", r.GetString(0));
+                using var mr = mc.ExecuteReader();
+                var maps = new List<byte[]>();
+                while (mr.Read()) maps.Add((byte[])mr["data"]);
+                bakes.Add(new BakeData(r.GetString(0), r.GetInt32(1), r.GetFloat(2), r.GetString(3), [.. maps]));
+            }
+        }
+        SqliteConnection.ClearAllPools();
+        return bakes;
     }
 
     static IEnumerable<string> TexturePaths(Project p) => p.Descendants().OfType<IParameterOwner>()

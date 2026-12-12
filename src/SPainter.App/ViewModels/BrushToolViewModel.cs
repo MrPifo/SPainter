@@ -1,7 +1,6 @@
 using System.Numerics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Dock.Model.Mvvm.Controls;
 using SPainter.App.Services;
 using SPainter.Application.Painting;
 using SPainter.Core.Document;
@@ -14,7 +13,7 @@ namespace SPainter.App.ViewModels;
 /// Brush panel and paint tool state (app state, not undoable). One instance for the app (AppServices.Brush), so the
 /// viewport reads the same brush the panel shows.
 /// </summary>
-public sealed partial class BrushToolViewModel : Tool
+public sealed partial class BrushToolViewModel : ObservableObject
 {
     public static IReadOnlyList<string> Tools { get; } = Enum.GetNames<PaintTool>();
     public static IReadOnlyList<string> FillModes { get; } = Enum.GetNames<FillMode>();
@@ -60,7 +59,6 @@ public sealed partial class BrushToolViewModel : Tool
 
     public BrushToolViewModel()
     {
-        Id = "Brush"; Title = "Brush";
         ReloadPresets();
         Preset = "Round";
     }
@@ -113,10 +111,12 @@ public sealed partial class BrushToolViewModel : Tool
     }
 
     [RelayCommand] void Navigate() => Tool = PaintTool.Navigate;
-    [RelayCommand] void Paint() => Tool = PaintTool.Paint;
-    [RelayCommand] void Erase() => Tool = PaintTool.Erase;
-    [RelayCommand] void FillTool() => Tool = PaintTool.Fill;
-    [RelayCommand] void Picker() => Tool = PaintTool.Picker;
+    [RelayCommand] void Paint() => Toggle(PaintTool.Paint);
+    [RelayCommand] void Erase() => Toggle(PaintTool.Erase);
+    [RelayCommand] void FillTool() => Toggle(PaintTool.Fill);
+    [RelayCommand] void Picker() => Toggle(PaintTool.Picker);
+    /// <summary>Clicking the active tool again goes back to navigating.</summary>
+    void Toggle(PaintTool tool) => Tool = Tool == tool ? PaintTool.Navigate : tool;
 
     [RelayCommand]
     void SavePreset()

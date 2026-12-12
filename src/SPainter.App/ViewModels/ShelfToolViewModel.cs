@@ -4,7 +4,6 @@ using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Dock.Model.Mvvm.Controls;
 using SPainter.App.Services;
 using SPainter.Application;
 using SPainter.Application.Library;
@@ -23,7 +22,7 @@ public sealed partial class ShelfItemViewModel(LibraryItem item) : ObservableObj
 }
 
 /// <summary>Shelf: browse and search the library, apply entries (double-click), import texture folders, save smart materials.</summary>
-public sealed partial class ShelfToolViewModel : Tool
+public sealed partial class ShelfToolViewModel : ObservableObject
 {
     static readonly (string Label, LibraryKind Kind)[] Kinds =
     [

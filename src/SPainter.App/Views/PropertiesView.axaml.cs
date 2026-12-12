@@ -1,5 +1,6 @@
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
+using Avalonia;
+using Avalonia.VisualTree;
 using Avalonia.Interactivity;
 using SPainter.App.ViewModels;
 
@@ -10,15 +11,22 @@ public partial class PropertiesView : UserControl
     public PropertiesView()
     {
         InitializeComponent();
-        // Slider drags become one undo step: preview live, commit on release.
-        AddHandler(Thumb.DragStartedEvent, (_, e) => Drag(e, true), RoutingStrategies.Bubble);
-        AddHandler(Thumb.DragCompletedEvent, (_, e) => Drag(e, false), RoutingStrategies.Bubble);
+        // A drag anywhere on a number field becomes one undo step: preview live, commit on release.
+        AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            if ((e.Source as Visual)?.FindAncestorOfType<Slider>(true) is not { DataContext: IDragEdit edit }) return;
+            _drag = edit;
+            edit.BeginDrag();
+        }, RoutingStrategies.Tunnel);
+        AddHandler(PointerReleasedEvent, (_, _) => EndDrag(), RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(PointerCaptureLostEvent, (_, _) => EndDrag(), RoutingStrategies.Bubble, handledEventsToo: true);
     }
 
-    static void Drag(RoutedEventArgs e, bool start)
+    IDragEdit? _drag;
+    void EndDrag()
     {
-        if ((e.Source as Control)?.DataContext is not { } dc) return;
-        if (dc is not IDragEdit edit) return;
-        if (start) edit.BeginDrag(); else edit.EndDrag();
+        var edit = _drag;
+        _drag = null;
+        edit?.EndDrag();
     }
 }

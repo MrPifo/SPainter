@@ -13,9 +13,6 @@
     <PackageReference Include="Avalonia.Desktop" />
     <PackageReference Include="Avalonia.Fonts.Inter" />
     <PackageReference Include="FluentAvaloniaUI" />
-    <PackageReference Include="Dock.Avalonia" />
-    <PackageReference Include="Dock.Model.Mvvm" />
-    <PackageReference Include="Dock.Avalonia.Themes.Fluent" />
     <PackageReference Include="CommunityToolkit.Mvvm" />
     <PackageReference Include="Velopack" />
     <PackageReference Include="Microsoft.Extensions.Logging" />

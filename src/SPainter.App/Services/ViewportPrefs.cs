@@ -17,6 +17,8 @@ public sealed class ViewportPrefs
 
     static readonly JsonStore<ViewportPrefs> Store = new("viewport.json");
     public static ViewportPrefs Current => Store.Value;
-    public static void Change(Action<ViewportPrefs> change) => Store.Change(change);
+    /// <summary>Raised after a change; every view applies the look again (3D and UV share it).</summary>
+    public static event Action? Changed;
+    public static void Change(Action<ViewportPrefs> change) { Store.Change(change); Changed?.Invoke(); }
     public static void SaveNow() => Store.Save();
 }

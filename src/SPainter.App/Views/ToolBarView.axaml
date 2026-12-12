@@ -1,0 +1,18 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:SPainter.App.ViewModels"
+             xmlns:ctl="using:SPainter.App.Controls"
+             x:Class="SPainter.App.Views.ToolBarView"
+             x:DataType="vm:BrushToolViewModel">
+  <Border Classes="toolStrip">
+    <WrapPanel ItemSpacing="4" LineSpacing="4">
+      <ctl:AccentButton Size="Small" Icon="pencil" Accent="{DynamicResource AccentColor}" IsToggle="True" ToggleOnClick="False" IsChecked="{Binding IsPaint, Mode=OneWay}" Command="{Binding PaintCommand}" ToolTip.Tip="Paint" />
+      <ctl:AccentButton Size="Small" Icon="eraser" Accent="{DynamicResource AccentColor}" IsToggle="True" ToggleOnClick="False" IsChecked="{Binding IsErase, Mode=OneWay}" Command="{Binding EraseCommand}" ToolTip.Tip="Erase" />
+      <ctl:AccentButton Size="Small" Icon="square" Accent="{DynamicResource AccentColor}" IsToggle="True" ToggleOnClick="False" IsChecked="{Binding IsFill, Mode=OneWay}" Command="{Binding FillToolCommand}" ToolTip.Tip="Polygon fill" />
+      <ctl:AccentButton Size="Small" Icon="search" Accent="{DynamicResource AccentColor}" IsToggle="True" ToggleOnClick="False" IsChecked="{Binding IsPicker, Mode=OneWay}" Command="{Binding PickerCommand}" ToolTip.Tip="Color picker" />
+      <ctl:ParameterRow Classes="inline" Margin="14,0,0,0" Label="Size" Minimum="1" Maximum="500" Value="{Binding Size}" />
+      <ctl:ParameterRow Classes="inline" Margin="10,0,0,0" Label="Flow" Minimum="0" Maximum="1" Value="{Binding Flow}" />
+      <ctl:ParameterRow Classes="inline" Margin="10,0,0,0" Label="Hardness" Minimum="0" Maximum="1" Value="{Binding Hardness}" />
+    </WrapPanel>
+  </Border>
+</UserControl>

@@ -108,7 +108,7 @@ void CSBakeHigh(uint3 id : SV_DispatchThreadID)
         normalOut[px] = float4(n, H.Mode == ModeHeight && !H.Flat ? height : 0);
         return;
     }
-    if (H.Mode == ModeId) { idOut[px] = float4(IdColor(hit ? inst : 0), 1); return; }
+    if (H.Mode == ModeId) { uint part = hit ? inst : 0; idOut[px] = float4(IdColor(part), min(part, 255u) / 255.0); return; } // alpha = part index for the ID mask
 
     // AO, bent normal and thickness on the source surface.
     float3 T2, B2;

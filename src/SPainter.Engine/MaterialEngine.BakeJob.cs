@@ -6,6 +6,9 @@ namespace SPainter.Engine;
 /// <summary>The mesh maps of a bake, in bake order. The values are the shader's bake modes (bake_high.hlsl).</summary>
 public enum MeshMap { Normal, Height, AmbientOcclusion, BentNormal, Curvature, Thickness, Id }
 
+/// <summary>Complete mesh maps of a set: normal+height, AO+curvature, thickness, ID, bent normal (tight rows). The stamp changes when they do.</summary>
+public sealed record BakedSet(float CurvatureGain, byte[][] Maps, long Stamp);
+
 /// <summary>
 /// The bake as a process: <see cref="StartBake"/> queues it, the app calls <see cref="PumpBake"/> (one GPU step per call) and shows
 /// the progress of every map. It is the only thing that bakes: nothing starts by itself (not on open, not on a resolution change).
@@ -16,6 +19,26 @@ public sealed partial class MaterialEngine
     readonly float[] _mapProgress = new float[Enum.GetValues<MeshMap>().Length];
     IEnumerator<bool>? _bake;
     List<(TextureSet Set, SetMaps Maps)> _baking = [];
+
+    long _bakeStamp;
+
+    /// <summary>Stored mesh maps for a set that gets its maps for the first time (set by the app from the opened file).</summary>
+    public Func<TextureSet, int, BakedSet?>? BakeSource { get; set; }
+    static GpuTexture[] MeshMapTextures(SetMaps m) => [m.BakedNormal, m.Bake, m.Thickness, m.IdMap, m.Bent];
+    SetMaps? Complete(TextureSet set) => _sets.TryGetValue(set, out var m) && m.Size == set.Resolution && m.Baked && !m.BakeIncomplete && !IsBaking ? m : null;
+    /// <summary>Identifies the current bake of a set, or null when it has no complete one.</summary>
+    public long? BakeStamp(TextureSet set) => Complete(set)?.BakeStamp;
+    public BakedSet? ExportBake(TextureSet set) => Complete(set) is not { } m ? null
+        : new BakedSet(m.CurvatureGain, [.. MeshMapTextures(m).Select(t => Readback.Texture(_gpu, t, BytesPerTexel(t)))], m.BakeStamp);
+    void RestoreBake(TextureSet set, SetMaps maps)
+    {
+        if (BakeSource?.Invoke(set, maps.Size) is not { } bake) return;
+        var textures = MeshMapTextures(maps);
+        for (var i = 0; i < textures.Length; i++) UploadTexture(textures[i], bake.Maps[i]);
+        maps.CurvatureGain = bake.CurvatureGain;
+        maps.BakeStamp = bake.Stamp;
+        maps.Baked = true;
+    }
 
     /// <summary>A bake is running.</summary>
     public bool IsBaking => _bake != null;
@@ -114,6 +137,7 @@ public sealed partial class MaterialEngine
             maps.Baked = true;
             maps.BakeIncomplete = incomplete;
             maps.CompositedSignature = -1;
+            maps.BakeStamp = ++_bakeStamp;
         }
         _baking = [];
     }

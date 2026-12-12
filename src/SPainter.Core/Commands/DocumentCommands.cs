@@ -133,21 +133,31 @@ public sealed class RemoveLayerCommand(Layer layer) : ICommand
     }
 }
 
-public sealed class MoveLayerCommand(Layer layer, int to) : ICommand
+/// <summary>Moves a layer within its stack or into another stack or group. <paramref name="to"/> = position from bottom, counted without the layer.</summary>
+public sealed class MoveLayerCommand(Layer layer, int to, ILayerContainer? into = null) : ICommand
 {
-    readonly ILayerContainer _stack = layer.Parent as ILayerContainer ?? throw new InvalidOperationException("Layer is not in a stack.");
-    int _from;
+    readonly ILayerContainer _source = layer.Parent as ILayerContainer ?? throw new InvalidOperationException("Layer is not in a stack.");
+    int _from, _to;
     public string Label => $"Move {layer.Name}";
 
-    public void Execute(CommandContext ctx) { _from = _stack.Layers.IndexOf(layer); Move(ctx, _from, to); }
-    public void Undo(CommandContext ctx) => Move(ctx, to, _from);
-
-    void Move(CommandContext ctx, int from, int target)
+    public void Execute(CommandContext ctx)
     {
-        target = Math.Clamp(target, 0, _stack.Layers.Count - 1);
-        _stack.Layers.RemoveAt(from);
-        _stack.Layers.Insert(target, layer);
-        ctx.Report(new NodeMoved(layer, from, target));
+        var target = into ?? _source;
+        for (var n = target as Node; n != null; n = n.Parent)
+            if (n == layer) throw new InvalidOperationException("A group cannot be moved into itself.");
+        _from = _source.Layers.IndexOf(layer);
+        _to = Math.Clamp(to, 0, target.Layers.Count - (target == _source ? 1 : 0));
+        Move(ctx, _source, _from, target, _to);
+    }
+
+    public void Undo(CommandContext ctx) => Move(ctx, into ?? _source, _to, _source, _from);
+
+    void Move(CommandContext ctx, ILayerContainer source, int from, ILayerContainer target, int index)
+    {
+        source.Layers.RemoveAt(from);
+        target.Layers.Insert(index, layer);
+        layer.Parent = (Node)target;
+        ctx.Report(new NodeMoved(layer, from, index));
     }
 }
 

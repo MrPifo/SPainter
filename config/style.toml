@@ -13,10 +13,23 @@ input         = 28                 # Höhe Eingabefeld. 16 bis 48
 input-compact = 26                 # Höhe kleines Eingabefeld. 16 bis 48
 item          = 32                 # Zeile in Menüs und Listen. 20 bis 48
 row           = 26                 # Mindesthöhe einer Listenzeile. 16 bis 48
+row-effect    = 20                 # Höhe einer Effektzeile im Layer-Panel. 16 bis 48
 progress      = 6                  # Dicke des Fortschrittsbalkens. 2 bis 24
 label-column  = 96                 # Breite der Beschriftung links vom Feld. 48 bis 240
 value-column  = 56                 # Breite des Zahlenfelds neben Reglern. 32 bis 160
 swatch        = 22                 # Farbfeld. 12 bis 48
+picker        = 170                # Durchmesser Farbring im Colorpicker. 120 bis 220
+picker-ring   = 9                  # Dicke des Farbrings. 4 bis 24
+field         = 24                 # Höhe eines Zahlenfelds mit Balken. 18 bis 40
+header        = 28                 # Höhe eines Kopfbalkens. 20 bis 48
+icon-button   = 24                 # Flacher Icon-Knopf in Kopfzeilen. 18 bis 40
+tile          = 76                 # Vorschaubild in der Library. 48 bis 160
+status-bar    = 24                 # Höhe der Statusleiste. 18 bis 40
+inline-field  = 92                 # Breite eines Felds in der Werkzeugleiste. 56 bis 200
+left-panel    = 280                # Startbreite linke Spalte. 220 bis 480
+right-panel   = 300                # Startbreite rechte Spalte. 240 bis 520
+center-min    = 360                # Mindestbreite der Mitte. 200 bis 800
+library       = 330                # Starthöhe der Library. 120 bis 800
 card-width    = 260                # Bake-Karte. 160 bis 600
 
 [button]
@@ -42,6 +55,7 @@ progress = 3                       # Fortschrittsbalken. 0 bis 16
 
 [space]
 row       = "0,3"                  # Luft in einer Einstellungs-Zeile
+picker    = "14,10"                # Innenabstand Colorpicker
 tooltip   = "12,9"                 # Innenabstand Tooltip
 card      = "14,12"                # Innenabstand Bake-Karte
 overlay   = "6,4"                  # Innenabstand Karten über der 3D-Ansicht
@@ -50,6 +64,8 @@ tab       = "14,6"                 # Reiter in den Settings
 compact   = "6,3"                  # Innenabstand kleines Eingabefeld
 scrollbar = "0,0,16,0"             # Platz neben der Scrollleiste
 panel     = "10,6,16,6"            # Innenabstand der Seiten-Panels (rechts = Platz für die Scrollleiste)
+group     = "10,4,14,8"            # Inhalt unter einem Kopfbalken
+header    = "10,0,6,0"             # Text im Kopfbalken
 
 [motion]
 hover-ms      = 140                # Farbwechsel bei Maus darüber. 0 bis 1000
@@ -57,3 +73,4 @@ press-ms      = 120                # Eindrücken eines Buttons. 0 bis 1000
 tooltip-ms    = 160                # Tooltip einblenden. 0 bis 1000
 popup-fade-ms = 140                # Aufklappliste einblenden. 0 bis 1000
 popup-move-ms = 170                # Aufklappliste hineinschieben. 0 bis 1000
+toast-ms      = 2500               # Wie lange ein Toast stehen bleibt. 500 bis 20000

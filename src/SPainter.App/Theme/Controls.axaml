@@ -144,6 +144,8 @@
         <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="{DynamicResource SurfaceMenuColor}" />
         <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="{DynamicResource BorderColor}" />
         <SolidColorBrush x:Key="MenuFlyoutSeparatorBackground" Color="{DynamicResource SeparatorColor}" />
+        <!-- Rest state of fading hover fills: "Transparent" is white at alpha 0 and flashes white while fading. -->
+        <SolidColorBrush x:Key="HoverStrongClearFill" Color="{DynamicResource SurfaceHoverStrongColor}" Opacity="0" />
         <SolidColorBrush x:Key="MenuFlyoutItemBackground" Color="Transparent" />
         <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPointerOver" Color="{DynamicResource SurfaceHoverColor}" />
         <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPressed" Color="{DynamicResource SurfacePressedColor}" />
@@ -160,19 +162,19 @@
         <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeUnchecked" Color="{DynamicResource TextDisabledColor}" />
         <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeUncheckedPointerOver" Color="{DynamicResource TextHintColor}" />
         <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeUncheckedPressed" Color="{DynamicResource TextIconColor}" />
-        <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillChecked" Color="{DynamicResource AccentColor}" />
-        <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" Color="{DynamicResource AccentBrightColor}" />
-        <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPressed" Color="{DynamicResource AccentDarkColor}" />
-        <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeChecked" Color="{DynamicResource AccentColor}" />
-        <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeCheckedPointerOver" Color="{DynamicResource AccentBrightColor}" />
-        <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeCheckedPressed" Color="{DynamicResource AccentDarkColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillChecked" Color="{DynamicResource SurfaceChipOnColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" Color="{DynamicResource SurfaceChipOnColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPressed" Color="{DynamicResource SurfaceChipOnColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeChecked" Color="{DynamicResource SurfaceChipOnColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeCheckedPointerOver" Color="{DynamicResource SurfaceChipOnColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeCheckedPressed" Color="{DynamicResource SurfaceChipOnColor}" />
         <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundChecked" Color="{DynamicResource OnAccentColor}" />
         <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" Color="{DynamicResource OnAccentColor}" />
         <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" Color="{DynamicResource OnAccentColor}" />
-        <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillIndeterminate" Color="{DynamicResource AccentColor}" />
-        <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillIndeterminatePointerOver" Color="{DynamicResource AccentBrightColor}" />
-        <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeIndeterminate" Color="{DynamicResource AccentColor}" />
-        <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeIndeterminatePointerOver" Color="{DynamicResource AccentBrightColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillIndeterminate" Color="{DynamicResource SurfaceChipOnColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillIndeterminatePointerOver" Color="{DynamicResource SurfaceChipOnColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeIndeterminate" Color="{DynamicResource SurfaceChipOnColor}" />
+        <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeIndeterminatePointerOver" Color="{DynamicResource SurfaceChipOnColor}" />
         <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundIndeterminate" Color="{DynamicResource OnAccentColor}" />
         <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundIndeterminatePointerOver" Color="{DynamicResource OnAccentColor}" />
         <!-- FluentAvalonia ships no ContextMenu theme: the ControlTheme at the end fixes that. Do not remove. -->
@@ -244,23 +246,23 @@
                 <Setter Property="BoxShadow" Value="{DynamicResource FocusRing}" />
             </Style>
             <Style Selector="^:checked /template/ Border#Box">
-                <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
-                <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                <Setter Property="Background" Value="{DynamicResource SurfaceChipOnBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource SurfaceChipOnBrush}" />
             </Style>
             <Style Selector="^:checked /template/ Viewbox#Tick">
                 <Setter Property="Opacity" Value="1" />
                 <Setter Property="RenderTransform" Value="scale(1)" />
             </Style>
             <Style Selector="^:indeterminate /template/ Border#Box">
-                <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
-                <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                <Setter Property="Background" Value="{DynamicResource SurfaceChipOnBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource SurfaceChipOnBrush}" />
             </Style>
             <Style Selector="^:indeterminate /template/ Rectangle#Dash">
                 <Setter Property="Opacity" Value="1" />
             </Style>
             <Style Selector="^:checked:pointerover /template/ Border#Box">
-                <Setter Property="Background" Value="{DynamicResource AccentBrightBrush}" />
-                <Setter Property="BorderBrush" Value="{DynamicResource AccentBrightBrush}" />
+                <Setter Property="Background" Value="{DynamicResource SurfaceHoverStrongBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource SurfaceHoverStrongBrush}" />
             </Style>
             <Style Selector="^:pointerover /template/ ContentPresenter#PART_ContentPresenter">
                 <Setter Property="Foreground" Value="{DynamicResource TextStrongBrush}" />
@@ -301,25 +303,70 @@
         </ControlTheme>
 
   <!-- ===== SPainter building blocks. Panels use these instead of hand-built rows. ===== -->
+  <!-- The one slider: thin track, grey fill, small handle. -->
+  <ControlTheme x:Key="SliderTrackHalf" TargetType="RepeatButton">
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Background="Transparent">
+          <Border Height="4" CornerRadius="2" VerticalAlignment="Center" Background="{TemplateBinding Background}" />
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </ControlTheme>
+  <ControlTheme x:Key="{x:Type Slider}" TargetType="Slider">
+    <Setter Property="Height" Value="{DynamicResource SizeField}" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Track Name="PART_Track" Orientation="Horizontal" Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}"
+               Value="{TemplateBinding Value, Mode=TwoWay}">
+          <Track.DecreaseButton>
+            <RepeatButton Name="PART_DecreaseButton" Theme="{StaticResource SliderTrackHalf}" Background="{DynamicResource SliderFillBrush}" />
+          </Track.DecreaseButton>
+          <Track.IncreaseButton>
+            <RepeatButton Name="PART_IncreaseButton" Theme="{StaticResource SliderTrackHalf}" Background="{DynamicResource SurfaceTrackBrush}" />
+          </Track.IncreaseButton>
+          <Thumb>
+            <Thumb.Template>
+              <ControlTemplate>
+                <Border Width="8" Height="14" CornerRadius="2" Background="{DynamicResource SliderHandleBrush}" />
+              </ControlTemplate>
+            </Thumb.Template>
+          </Thumb>
+        </Track>
+      </ControlTemplate>
+    </Setter>
+  </ControlTheme>
   <ControlTheme x:Key="{x:Type ctl:ParameterRow}" TargetType="ctl:ParameterRow">
     <Setter Property="Template">
       <ControlTemplate>
         <Border x:Name="PART_Line" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1" Padding="{DynamicResource SpaceRow}">
-        <Grid>
-          <Grid.ColumnDefinitions><ColumnDefinition Width="{DynamicResource ColumnLabel}" /><ColumnDefinition Width="*" /><ColumnDefinition Width="{DynamicResource ColumnValue}" /></Grid.ColumnDefinitions>
-          <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-            <TextBlock Text="{TemplateBinding Label}" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}" FontSize="{DynamicResource FontBody}" />
-            <ctl:InfoTip Text="{TemplateBinding Tip}" IsVisible="{TemplateBinding Tip, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-          </StackPanel>
-          <Slider Grid.Column="1" Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}" Margin="0,-6" VerticalAlignment="Center"
-                  TickFrequency="{TemplateBinding Step}" IsSnapToTickEnabled="{TemplateBinding IsInteger}"
-                  Value="{Binding Value, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
-          <TextBox Grid.Column="2" Classes="compact" Margin="6,0,0,0"
-                   Text="{Binding Value, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay, StringFormat={}{0:0.###}}" />
-        </Grid>
+          <Grid ColumnDefinitions="Auto,*,Auto">
+            <StackPanel x:Name="PART_Label" Width="{DynamicResource SizeLabelColumn}" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+              <TextBlock Text="{TemplateBinding Label}" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" FontSize="{DynamicResource FontBody}" />
+              <ctl:InfoTip Text="{TemplateBinding Tip}" IsVisible="{TemplateBinding Tip, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            </StackPanel>
+            <Slider x:Name="PART_Slider" Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0" Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}"
+                    TickFrequency="{TemplateBinding Step}" IsSnapToTickEnabled="{TemplateBinding IsInteger}"
+                    Value="{Binding Value, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
+            <TextBox Grid.Column="2" Classes="number" Width="{DynamicResource SizeValueColumn}" Height="{DynamicResource SizeField}"
+                     Text="{Binding Value, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay, StringFormat={}{0:0.###}}" />
+          </Grid>
         </Border>
       </ControlTemplate>
     </Setter>
+    <!-- Toolbar variant: short label, fixed slider width, no divider. -->
+    <Style Selector="^.inline /template/ StackPanel#PART_Label">
+      <Setter Property="Width" Value="NaN" />
+      <Setter Property="Margin" Value="0,0,8,0" />
+    </Style>
+    <Style Selector="^.inline /template/ Slider#PART_Slider">
+      <Setter Property="Width" Value="{DynamicResource SizeInlineField}" />
+    </Style>
+    <Style Selector="^.inline /template/ Border#PART_Line">
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="0" />
+    </Style>
   </ControlTheme>
   <!-- (i) icon, explanation in the tooltip. Warning = amber triangle. -->
   <ControlTheme x:Key="{x:Type ctl:InfoTip}" TargetType="ctl:InfoTip">
@@ -370,23 +417,36 @@
       </ControlTemplate>
     </Setter>
     <Style Selector="^:title">
-      <Setter Property="Margin" Value="0,0,0,6" />
-    </Style>
-    <Style Selector="^:title /template/ TextBlock#PART_Text">
-      <Setter Property="FontSize" Value="{DynamicResource FontTitle}" />
-      <Setter Property="FontWeight" Value="SemiBold" />
-      <Setter Property="Foreground" Value="{DynamicResource TextStrongBrush}" />
+      <Setter Property="Margin" Value="0,0,0,1" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <TextBlock Text="{TemplateBinding ShownText}" VerticalAlignment="Center" FontSize="{DynamicResource FontBody}" FontWeight="SemiBold" Foreground="{DynamicResource TextStrongBrush}" />
+        </ControlTemplate>
+      </Setter>
     </Style>
   </ControlTheme>
   <ControlTheme x:Key="{x:Type ctl:ListRow}" TargetType="ctl:ListRow">
+    <Style Selector="^:eye /template/ CheckBox#PART_Check">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="^:eye /template/ ctl|AccentButton#PART_Eye">
+      <Setter Property="IsVisible" Value="True" />
+    </Style>
     <Setter Property="Template">
       <ControlTemplate>
         <Border x:Name="PART_Line" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1" Padding="0,1">
-        <Grid ColumnDefinitions="Auto,*,Auto" MinHeight="{DynamicResource SizeRow}">
-          <CheckBox IsVisible="{TemplateBinding ShowToggle}" ToolTip.Tip="{TemplateBinding ToggleTip}" Margin="0,0,8,0"
-                    IsChecked="{Binding IsOn, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
-          <TextBlock Grid.Column="1" Text="{TemplateBinding Title}" VerticalAlignment="Center" FontSize="{DynamicResource FontBody}" Foreground="{DynamicResource TextBrush}" />
-          <TextBlock Grid.Column="2" Text="{TemplateBinding Detail}" VerticalAlignment="Center" FontSize="{DynamicResource FontSmall}" Foreground="{DynamicResource TextMutedBrush}" Margin="8,0,0,0" />
+        <Grid x:Name="PART_Grid" ColumnDefinitions="Auto,*,Auto" MinHeight="{DynamicResource SizeRow}">
+          <StackPanel Orientation="Horizontal">
+            <CheckBox x:Name="PART_Check" IsVisible="{TemplateBinding ShowToggle}" ToolTip.Tip="{TemplateBinding ToggleTip}" Margin="0,0,8,0"
+                      IsChecked="{Binding IsOn, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
+            <ctl:AccentButton x:Name="PART_Eye" Classes="flat" Size="Small" IsVisible="False" IsToggle="True" Icon="eye-off" AlternateIcon="eye" Margin="0,0,4,0"
+                              ToolTip.Tip="{TemplateBinding ToggleTip}" UseAlternateIcon="{Binding IsOn, RelativeSource={RelativeSource TemplatedParent}}"
+                              IsChecked="{Binding IsOn, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
+            <ctl:LucideIcon Path="{TemplateBinding Icon}" IsVisible="{TemplateBinding Icon, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                            CurrentColor="{DynamicResource TextIconColor}" Width="13" Height="13" Margin="0,0,7,0" VerticalAlignment="Center" />
+          </StackPanel>
+          <TextBlock x:Name="PART_Title" Grid.Column="1" Text="{TemplateBinding Title}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontSize="{DynamicResource FontBody}" Foreground="{DynamicResource TextBrush}" />
+          <TextBlock Grid.Column="2" Text="{TemplateBinding Detail}" VerticalAlignment="Center" FontSize="{DynamicResource FontSmall}" Foreground="{DynamicResource TextMutedBrush}" Margin="8,0,6,0" />
         </Grid>
         </Border>
       </ControlTemplate>
@@ -439,17 +499,17 @@
       </ControlTemplate>
     </Setter>
   </ControlTheme>
-  <!-- Header of a collapsible section: chevron and title, the whole line is clickable. -->
+  <!-- Header of a collapsible section: a bar across the panel, the whole bar is clickable. -->
   <ControlTheme x:Key="SectionToggle" TargetType="ToggleButton">
-    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceHeaderBrush}" />
     <Setter Property="HorizontalAlignment" Value="Stretch" />
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="Template">
       <ControlTemplate>
-        <Border x:Name="PART_Box" Background="{TemplateBinding Background}" CornerRadius="{DynamicResource RadiusControl}" Padding="2,6">
-          <StackPanel Orientation="Horizontal" Spacing="6">
+        <Border x:Name="PART_Box" Background="{TemplateBinding Background}" Height="{DynamicResource SizeHeader}" Padding="{DynamicResource SpaceHeader}">
+          <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
             <ctl:LucideIcon x:Name="PART_Chevron" Path="/Assets/icons/chevron-right.svg" CurrentColor="{DynamicResource TextMutedColor}" Width="12" Height="12" VerticalAlignment="Center" />
-            <TextBlock Text="{TemplateBinding Content}" FontSize="{DynamicResource FontSmall}" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+            <TextBlock Text="{TemplateBinding Content}" FontSize="{DynamicResource FontBody}" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center" />
           </StackPanel>
         </Border>
       </ControlTemplate>
@@ -463,16 +523,15 @@
   </ControlTheme>
   <ControlTheme x:Key="{x:Type ctl:Section}" TargetType="ctl:Section">
     <Setter Property="IsExpanded" Value="True" />
-    <Setter Property="Margin" Value="0,4,0,0" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="Margin" Value="0,0,0,1" />
     <Setter Property="Template">
       <ControlTemplate>
-        <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="0,2,0,0">
-          <StackPanel>
-            <ToggleButton Theme="{StaticResource SectionToggle}" Content="{TemplateBinding ShownTitle}"
-                          IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
-            <ContentPresenter Content="{TemplateBinding Content}" IsVisible="{TemplateBinding IsExpanded}" Margin="0,2,0,6" />
-          </StackPanel>
-        </Border>
+        <StackPanel>
+          <ToggleButton Theme="{StaticResource SectionToggle}" Content="{TemplateBinding Title}"
+                        IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
+          <ContentPresenter Content="{TemplateBinding Content}" IsVisible="{TemplateBinding IsExpanded}" Margin="{DynamicResource SpaceGroup}" />
+        </StackPanel>
       </ControlTemplate>
     </Setter>
   </ControlTheme>

@@ -4,13 +4,16 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Data;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
+using SPainter.App.Services;
+using SPainter.App.ViewModels;
 
 namespace SPainter.App.Controls;
 
 /// <summary>
 /// Standard color row: label, swatch and hex box, with an optional error line. A click on the swatch opens the
-/// color picker (wheel, RGB/HSV components, alpha, hex). Template in Theme/Controls.axaml.
+/// <see cref="ColorPickerPanel"/>. Template in Theme/Controls.axaml.
 /// </summary>
 public class ColorField : TemplatedControl
 {
@@ -22,10 +25,10 @@ public class ColorField : TemplatedControl
     public static readonly StyledProperty<bool> IsAlphaEnabledProperty = AvaloniaProperty.Register<ColorField, bool>(nameof(IsAlphaEnabled), true);
 
     IBrush _swatch = Brushes.Transparent;
-    bool _hasError, _syncing;
+    bool _hasError;
     Border? _swatchPart;
     Flyout? _flyout;
-    ColorView? _picker;
+    ColorPickerPanel? _picker;
     public static readonly DirectProperty<ColorField, IBrush> SwatchBrushProperty = AvaloniaProperty.RegisterDirect<ColorField, IBrush>(nameof(SwatchBrush), f => f._swatch);
     public static readonly DirectProperty<ColorField, bool> HasErrorProperty = AvaloniaProperty.RegisterDirect<ColorField, bool>(nameof(HasError), f => f._hasError);
 
@@ -58,8 +61,7 @@ public class ColorField : TemplatedControl
         if (_swatchPart == null) return null;
         EnsureFlyout();
         _picker!.IsAlphaEnabled = IsAlphaEnabled;
-        _alpha!.IsVisible = IsAlphaEnabled;
-        SetParts((TryParseHex(Hex) ?? Color).ToHsv());
+        _picker.Show((TryParseHex(Hex) ?? Color).ToHsv());
         _flyout!.ShowAt(_swatchPart);
         return _picker;
     }
@@ -67,63 +69,42 @@ public class ColorField : TemplatedControl
     void EnsureFlyout()
     {
         if (_flyout != null) return;
-        // Wheel (hue/saturation) with value and alpha sliders on top, components (RGB/HSV, hex) below: all visible at once.
-        _wheel = new ColorSpectrum { Shape = ColorSpectrumShape.Ring, Components = ColorSpectrumComponents.HueSaturation, Width = 220, Height = 220 };
-        _value = new ColorSlider { Orientation = Avalonia.Layout.Orientation.Vertical, ColorComponent = ColorComponent.Component3, ColorModel = ColorModel.Hsva, IsAlphaVisible = false, IsPerceptive = false, Width = 18, Height = 220, Margin = new Thickness(10, 0, 0, 0) };
-        _alpha = new ColorSlider { Orientation = Avalonia.Layout.Orientation.Vertical, ColorComponent = ColorComponent.Alpha, ColorModel = ColorModel.Hsva, Width = 18, Height = 220, Margin = new Thickness(8, 0, 0, 0) };
-        _picker = new ColorView
-        {
-            IsColorSpectrumVisible = false,
-            IsColorPaletteVisible = false,
-            IsColorComponentsVisible = true,
-            IsColorModelVisible = true,
-            IsComponentTextInputVisible = true,
-            IsHexInputVisible = true,
-            IsAccentColorsVisible = false,
-            IsColorPreviewVisible = true,
-            MinWidth = 340,
-        };
-        var top = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, Children = { _wheel, _value, _alpha } };
-        _wheel.ColorChanged += (_, _) => FromPart(_wheel.HsvColor);
-        _value.ColorChanged += (_, _) => FromPart(_value.HsvColor);
-        _alpha.ColorChanged += (_, _) => FromPart(_alpha.HsvColor);
-        _picker.ColorChanged += (_, _) => FromPart(_picker.HsvColor);
+        _picker = new ColorPickerPanel();
+        _picker.Changed += hsv => Hex = ToHex(hsv.ToRgb(), IsAlphaEnabled);
+        var content = new Border { Child = _picker };
+        // One drag in the picker is one undo step.
+        content.AddHandler(PointerPressedEvent, (_, _) => (DataContext as IDragEdit)?.BeginDrag(), RoutingStrategies.Tunnel);
+        content.AddHandler(PointerReleasedEvent, (_, _) => EndDrag(), RoutingStrategies.Bubble, handledEventsToo: true);
+        content.AddHandler(PointerCaptureLostEvent, (_, _) => EndDrag(), RoutingStrategies.Bubble, handledEventsToo: true);
         _flyout = new Flyout
         {
-            Content = new StackPanel { Spacing = 10, Margin = new Thickness(4), Children = { top, _picker } },
+            Content = content,
             Placement = PlacementMode.LeftEdgeAlignedTop,
             ShowMode = FlyoutShowMode.Standard,
         };
-    }
-
-    ColorSpectrum? _wheel;
-    ColorSlider? _value, _alpha;
-
-    /// <summary>One part changed: update the others (HSV keeps the hue when saturation or value is 0) and the hex.</summary>
-    void FromPart(HsvColor hsv)
-    {
-        if (_syncing) return;
-        SetParts(hsv);
-        Hex = ToHex(hsv.ToRgb(), IsAlphaEnabled);
-    }
-
-    void SetParts(HsvColor hsv)
-    {
-        _syncing = true;
-        try
+        // The popup is its own window: window shortcuts do not reach it, so Undo/Redo is passed on here.
+        _flyout.Opened += (_, _) =>
         {
-            if (_wheel!.HsvColor != hsv) _wheel.HsvColor = hsv;
-            if (_value!.HsvColor != hsv) _value.HsvColor = hsv;
-            if (_alpha!.HsvColor != hsv) _alpha.HsvColor = hsv;
-            if (_picker!.HsvColor != hsv) _picker.HsvColor = hsv;
-        }
-        finally { _syncing = false; }
+            // After the flyout focused its first box.
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => _picker.Focus(), Avalonia.Threading.DispatcherPriority.Input);
+            if (TopLevel.GetTopLevel(content) is not { } popup || popup == TopLevel.GetTopLevel(this)) return;
+            popup.RemoveHandler(KeyDownEvent, OnPickerKey);
+            popup.AddHandler(KeyDownEvent, OnPickerKey);
+        };
+        _flyout.Closed += (_, _) => EndDrag();
+    }
+    void EndDrag() => (DataContext as IDragEdit)?.EndDrag();
+    void OnPickerKey(object? sender, KeyEventArgs e)
+    {
+        if (TopLevel.GetTopLevel(this) is not IShortcutHandler window || Shortcuts.Find(window, e) is not { } id || id is not ("edit.undo" or "edit.redo")) return;
+        window.RunShortcut(id);
+        e.Handled = true;
     }
 
     /// <summary>"#RRGGBB" or "#RRGGBBAA" (sRGB), the format of the hex box and the document.</summary>
-    static string ToHex(Color c, bool alpha) => alpha && c.A != 255 ? $"#{c.R:X2}{c.G:X2}{c.B:X2}{c.A:X2}" : $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+    internal static string ToHex(Color c, bool alpha) => alpha && c.A != 255 ? $"#{c.R:X2}{c.G:X2}{c.B:X2}{c.A:X2}" : $"#{c.R:X2}{c.G:X2}{c.B:X2}";
 
-    static Color? TryParseHex(string? hex)
+    internal static Color? TryParseHex(string? hex)
     {
         var s = hex?.Trim().TrimStart('#') ?? "";
         if (s.Length is not (6 or 8) || !uint.TryParse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var v)) return null;
@@ -136,7 +117,7 @@ public class ColorField : TemplatedControl
         base.OnPropertyChanged(change);
         if (change.Property == ColorProperty) SetAndRaise(SwatchBrushProperty, ref _swatch, new SolidColorBrush(Color));
         else if (change.Property == ErrorProperty) SetAndRaise(HasErrorProperty, ref _hasError, !string.IsNullOrEmpty(Error));
-        else if (change.Property == HexProperty && !_syncing && _picker != null && _flyout?.IsOpen == true && TryParseHex(Hex) is { } c && c != _picker.Color)
-            SetParts(c.ToHsv()); // typed into the row's hex box while the picker is open
+        else if (change.Property == HexProperty && _picker != null && _flyout?.IsOpen == true && TryParseHex(Hex) is { } c && c != _picker.Current)
+            _picker.Show(c.ToHsv()); // typed into the row's hex box, or undo while the picker is open
     }
 }

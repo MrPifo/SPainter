@@ -77,7 +77,7 @@ public sealed partial class NumberViewModel : PropertyRowViewModel, IDragEdit
     public void EndDrag() => _session.Bus.EndInteraction();
 }
 
-public sealed partial class ColorViewModel : PropertyRowViewModel
+public sealed partial class ColorViewModel : PropertyRowViewModel, IDragEdit
 {
     readonly IParameterOwner _owner;
     readonly ParameterDescriptor _d;
@@ -94,6 +94,8 @@ public sealed partial class ColorViewModel : PropertyRowViewModel
         Sync();
     }
 
+    public void BeginDrag() => _session.Bus.BeginInteraction($"Set {Label}");
+    public void EndDrag() => _session.Bus.EndInteraction();
     public override void Sync()
     {
         Syncing = true;

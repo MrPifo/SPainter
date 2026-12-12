@@ -2,7 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:SPainter.App.ViewModels"
         xmlns:ctl="using:SPainter.App.Controls"
-        xmlns:dock="using:Dock.Avalonia.Controls"
+        xmlns:views="using:SPainter.App.Views"
         x:Class="SPainter.App.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Title="{Binding WindowTitle}"
@@ -47,7 +47,7 @@
           </MenuItem>
           <MenuItem Header="View">
             <MenuItem Header="Performance Overlay" Command="{Binding TogglePerfCommand}" />
-            <MenuItem Header="Reset Layout" Command="{Binding ResetLayoutCommand}" />
+            <MenuItem Header="Reset Layout" Click="OnResetLayout" />
           </MenuItem>
           <MenuItem Header="Help">
             <MenuItem Header="Keyboard Shortcuts..." Click="OnSettings" />
@@ -72,13 +72,96 @@
             </ctl:AccentSplitButton.Flyout>
           </ctl:AccentSplitButton>
           <ctl:AccentButton Size="Small" Icon="activity" IsToggle="True" IsChecked="{Binding PerfVisible}" ToolTip.Tip="Performance overlay" />
-          <ctl:AccentButton Size="Small" Icon="link" Content="MCP" IsToggle="True" IsChecked="{Binding McpEnabled}" ToolTip.Tip="{Binding McpTip}" />
+          <ctl:AccentButton Size="Small" Icon="link" Content="MCP" Accent="{DynamicResource AccentColor}" IsToggle="True" IsChecked="{Binding McpEnabled}" ToolTip.Tip="{Binding McpTip}" />
           <ctl:AccentButton Size="Small" Icon="upload" Content="Quick Export" IsFilled="True" Accent="{DynamicResource AccentColor}" Click="OnQuickExport" ToolTip.Tip="Export all texture sets with the last settings" />
         </StackPanel>
       </Grid>
     </Border>
+    <Border x:Name="StatusBar" DockPanel.Dock="Bottom" Classes="statusBar">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <StackPanel x:Name="OutdatedStatus" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" IsVisible="False">
+          <ctl:InfoTip Kind="Warning" Text="Bake to update AO, curvature and the other maps." />
+          <TextBlock Text="Mesh maps outdated" VerticalAlignment="Center" />
+        </StackPanel>
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
+          <TextBlock x:Name="ResolutionText" Classes="muted" VerticalAlignment="Center" />
+          <TextBlock x:Name="VramText" Classes="muted" VerticalAlignment="Center" />
+          <TextBlock x:Name="FpsText" Classes="muted" VerticalAlignment="Center" />
+          <ctl:AccentButton Classes="flat" Size="Small" Icon="clock" ToolTip.Tip="History">
+            <ctl:AccentButton.Flyout>
+              <Flyout Placement="TopEdgeAlignedRight">
+                <views:HistoryView DataContext="{Binding History}" Width="240" Height="320" />
+              </Flyout>
+            </ctl:AccentButton.Flyout>
+          </ctl:AccentButton>
+          <ctl:AccentButton Classes="flat" Size="Small" Icon="list" ToolTip.Tip="Log">
+            <ctl:AccentButton.Flyout>
+              <Flyout Placement="TopEdgeAlignedRight">
+                <views:LogView DataContext="{Binding Log}" Width="560" Height="320" />
+              </Flyout>
+            </ctl:AccentButton.Flyout>
+          </ctl:AccentButton>
+        </StackPanel>
+      </Grid>
+    </Border>
     <Grid>
-      <dock:DockControl x:Name="DockHost" Layout="{Binding Layout}" Margin="4" />
+      <Grid x:Name="WorkArea">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="280" MinWidth="220" />
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="300" MinWidth="240" />
+        </Grid.ColumnDefinitions>
+        <Border Classes="panel">
+          <Grid x:Name="LeftColumn">
+            <Grid.RowDefinitions>
+              <RowDefinition Height="*" MinHeight="160" />
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="300" MinHeight="120" />
+            </Grid.RowDefinitions>
+            <DockPanel>
+              <views:TextureSetsView DockPanel.Dock="Top" DataContext="{Binding TextureSets}" />
+              <views:LayersView DataContext="{Binding Layers}" />
+            </DockPanel>
+            <GridSplitter Grid.Row="1" Height="2" ResizeDirection="Rows" HorizontalAlignment="Stretch" DragCompleted="OnSplit" />
+            <views:ShelfView Grid.Row="2" DataContext="{Binding Shelf}" />
+          </Grid>
+        </Border>
+        <GridSplitter Grid.Column="1" Width="2" ResizeDirection="Columns" VerticalAlignment="Stretch" DragCompleted="OnSplit" />
+        <DockPanel Grid.Column="2">
+          <views:ToolBarView DockPanel.Dock="Top" DataContext="{Binding Brush}" />
+          <Grid x:Name="ViewSplit">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" MinWidth="200" />
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" MinWidth="160" />
+            </Grid.ColumnDefinitions>
+            <views:ViewportView />
+            <GridSplitter Grid.Column="1" Width="2" ResizeDirection="Columns" VerticalAlignment="Stretch" DragCompleted="OnSplit" />
+            <views:ViewportView Grid.Column="2" Is2D="True" />
+          </Grid>
+        </DockPanel>
+        <GridSplitter Grid.Column="3" Width="2" ResizeDirection="Columns" VerticalAlignment="Stretch" DragCompleted="OnSplit" />
+        <Border Grid.Column="4" Classes="panel">
+          <DockPanel>
+            <Border DockPanel.Dock="Top" Classes="panelHeader">
+              <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <ctl:AccentButton Size="Small" Content="Layer" IsToggle="True" ToggleOnClick="False" IsChecked="{Binding !ShowBrush}" Command="{Binding ShowLayerTabCommand}" />
+                <ctl:AccentButton Size="Small" Content="Brush" IsToggle="True" ToggleOnClick="False" IsChecked="{Binding ShowBrush}" Command="{Binding ShowBrushTabCommand}" />
+              </StackPanel>
+            </Border>
+            <Panel>
+              <Panel IsVisible="{Binding !ShowBrush}">
+                <views:PropertiesView DataContext="{Binding Properties}" />
+              </Panel>
+              <Panel IsVisible="{Binding ShowBrush}">
+                <views:BrushView DataContext="{Binding Brush}" />
+              </Panel>
+            </Panel>
+          </DockPanel>
+        </Border>
+      </Grid>
       <!-- Shown while a bake runs: the work area is locked and dimmed, the card shows the progress. -->
       <Border x:Name="BakeLock" Classes="lockOverlay" IsVisible="False">
         <Border Classes="lockCard" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="24">
@@ -91,6 +174,7 @@
           </StackPanel>
         </Border>
       </Border>
+      <ctl:ToastHost />
     </Grid>
   </DockPanel>
 </Window>

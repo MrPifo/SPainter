@@ -1,8 +1,6 @@
 using SPainter.App.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Dock.Model.Core;
-using Dock.Model.Mvvm;
 using SPainter.Application;
 using SPainter.Core.Commands;
 
@@ -11,8 +9,17 @@ namespace SPainter.App.ViewModels;
 public sealed partial class MainWindowViewModel : ObservableObject
 {
     readonly EditorSession _session;
-    public Factory DockFactory { get; private set; }
-    [ObservableProperty] public partial Dock.Model.Controls.IRootDock Layout { get; set; }
+    // The shelf lives as long as the app (it listens to the library), the rest belongs to the project.
+    static ShelfToolViewModel? _shelf;
+    public ShelfToolViewModel Shelf => _shelf ??= new(Services.AppServices.Library);
+    public LayersToolViewModel Layers { get; }
+    public TextureSetsToolViewModel TextureSets { get; }
+    public PropertiesToolViewModel Properties { get; }
+    public HistoryToolViewModel History { get; }
+    public LogToolViewModel Log { get; } = new();
+    public BrushToolViewModel Brush => Services.AppServices.Brush;
+    /// <summary>Right column: false = properties of the selected layer, true = brush settings.</summary>
+    [ObservableProperty] public partial bool ShowBrush { get; set; }
     [ObservableProperty] public partial string UndoTip { get; set; } = "Undo";
     [ObservableProperty] public partial string RedoTip { get; set; } = "Redo";
     [ObservableProperty] public partial bool PerfVisible { get; set; }
@@ -29,7 +36,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public MainWindowViewModel(EditorSession session)
     {
         _session = session;
-        (DockFactory, Layout) = DockLayout.Create(session);
+        Layers = new(session);
+        TextureSets = new(session);
+        Properties = new(session);
+        History = new(session);
+        session.SelectionChanged += () => ShowBrush = false;
         session.Bus.Changed += _ => Refresh();
         session.Status += m => session.Post(() => Status = m);
         McpEnabled = Services.McpService.IsRunning;
@@ -50,14 +61,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanRedo))] void Redo() => _session.Bus.Redo();
     bool CanRedo() => _session.Bus.CanRedo;
 
-    [RelayCommand]
-    void ResetLayout()
-    {
-        (DockFactory, var root) = DockLayout.Create(_session);
-        OnPropertyChanged(nameof(DockFactory));
-        Layout = root;
-    }
-
+    [RelayCommand] void ShowLayerTab() => ShowBrush = false;
+    [RelayCommand] void ShowBrushTab() => ShowBrush = true;
     [RelayCommand] void TogglePerf() => PerfVisible = !PerfVisible;
 
     bool _mcpSyncing;

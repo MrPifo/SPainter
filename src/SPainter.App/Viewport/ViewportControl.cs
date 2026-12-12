@@ -77,6 +77,8 @@ public sealed partial class ViewportControl : Control, IShortcutHandler
         {
             if (change.OldValue is EditorSession o) { o.Bus.Changed -= OnDocumentChanged; o.SelectionChanged -= RequestFrame; }
             if (change.NewValue is EditorSession n) { n.Bus.Changed += OnDocumentChanged; n.SelectionChanged += RequestFrame; }
+            // Another project in the same view: frame its model.
+            if (change.OldValue != null) _frameModel = true;
             RequestFrame();
         }
     }
@@ -248,7 +250,8 @@ public sealed partial class ViewportControl : Control, IShortcutHandler
         s.Image.Dispose();
     }
 
-    public string PerfReport()
+    /// <summary>Frames per second over the last half second or more (rendering is on demand).</summary>
+    public int Fps()
     {
         var secs = _statClock.Elapsed.TotalSeconds;
         if (secs >= 0.5)
@@ -257,15 +260,30 @@ public sealed partial class ViewportControl : Control, IShortcutHandler
             _cpuLast = _frames > 0 ? _cpuMs / _frames : 0;
             _frames = 0; _cpuMs = 0; _statClock.Restart();
         }
+        return _framesLast;
+    }
+
+    public double VramMb() => VideoMemory().Used;
+
+    (double Used, double Budget) VideoMemory()
+    {
+        if (_gpu == null) return default;
+        using var adapter = _gpu.Device.Adapter.QueryInterface<Vortice.DXGI.IDXGIAdapter3>();
+        var mem = adapter.QueryVideoMemoryInfo(0, Vortice.DXGI.MemorySegmentGroup.Local);
+        return (mem.CurrentUsage / 1048576.0, mem.Budget / 1048576.0);
+    }
+
+    public string PerfReport()
+    {
+        Fps();
         var sb = new StringBuilder();
         sb.AppendLine($"{_size.Width}x{_size.Height}  {_framesLast} fps (on demand)");
         sb.AppendLine($"CPU frame   {_cpuLast,6:0.00} ms");
         if (_timer != null) foreach (var (k, v) in _timer.Last) sb.AppendLine($"GPU {k,-15} {v,6:0.00} ms");
         if (_gpu != null)
         {
-            using var a3 = _gpu.Device.Adapter.QueryInterface<Vortice.DXGI.IDXGIAdapter3>();
-            var mem = a3.QueryVideoMemoryInfo(0, Vortice.DXGI.MemorySegmentGroup.Local);
-            sb.AppendLine($"VRAM        {mem.CurrentUsage / 1048576.0,6:0} MB / {mem.Budget / 1048576.0:0}");
+            var (used, budget) = VideoMemory();
+            sb.AppendLine($"VRAM        {used,6:0} MB / {budget:0}");
             sb.Append(_gpu.Device.AdapterName);
         }
         return sb.ToString();

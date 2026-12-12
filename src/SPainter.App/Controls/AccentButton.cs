@@ -185,31 +185,35 @@ public class AccentButton : Button
     private void Recompute()
     {
         var accent = Accent ?? Neutral;
-        if (IsToggle) accent = IsChecked ? (Accent ?? SPainter.App.Services.AccentTheme.Color) : Neutral;
         var filled = IsFilled;
         var enabled = IsEnabled;
 
-        var soft = Token("ButtonSoftText");
-        var surface = Token("ButtonQuietFill");
         Color onFilled(Color bg) => Contrast(bg, DarkText) >= 4.5 ? DarkText : (Contrast(bg, DarkerText) >= Contrast(bg, LightText) ? DarkerText : LightText);
-        var text = filled ? onFilled(accent) : (WhiteText ? soft : EnsureContrast(accent, surface));
-        var iconColor = filled ? text : (WhiteIcon ? soft : EnsureContrast(accent, surface));
-        var neutral = Accent is null && !(IsToggle && IsChecked);
-        var darker = Hsl.Shift(accent, lightness: 0.74, saturation: 1.1);
-        var hoverEdge = Hsl.Shift(accent, lightness: 0.7, saturation: 1.25);
-        IBrush fill = filled ? new SolidColorBrush(accent) : (IsToggle && IsChecked ? new SolidColorBrush(Color.FromArgb(0x26, accent.R, accent.G, accent.B)) : Brushes.Transparent);
-        IBrush edge = new SolidColorBrush(accent);
-        IBrush content = new SolidColorBrush(text);
-        IBrush hoverFill = filled ? new SolidColorBrush(darker) : new SolidColorBrush(Color.FromArgb(0x40, accent.R, accent.G, accent.B));
-        IBrush hoverEdge2 = new SolidColorBrush(hoverEdge);
-        if (neutral)
+        // Matte: color only on filled buttons, the active tool (toggle with an Accent) and icons. Everything else is gray.
+        var toolOn = IsToggle && IsChecked && Accent is not null;
+        if (toolOn) filled = true;
+        var chipOn = IsToggle && IsChecked && !filled;
+        var ink = Token("ButtonQuietText");
+        var quietFill = Token("ButtonQuietFill");
+        IBrush fill, edge, content, hoverFill, hoverEdge2;
+        Color iconColor;
+        if (filled && (Accent is not null || IsChecked))
         {
-            // No accent: quiet dark gray like the rest of the app, no bright white.
-            var ink = Token("ButtonQuietText");
-            fill = new SolidColorBrush(Token(filled ? "ButtonQuietFilled" : "ButtonQuietFill"));
-            edge = new SolidColorBrush(Token("ButtonQuietEdge"));
-            content = new SolidColorBrush(ink);
-            iconColor = ink;
+            var text = onFilled(accent);
+            iconColor = text;
+            fill = edge = new SolidColorBrush(accent);
+            content = new SolidColorBrush(text);
+            hoverFill = hoverEdge2 = new SolidColorBrush(Hsl.Shift(accent, lightness: 1.15, saturation: 1));
+        }
+        else
+        {
+            var off = IsToggle && !chipOn;
+            var text = off ? Token("ButtonQuietOff") : ink;
+            iconColor = Accent is { } tone && !IsToggle ? EnsureContrast(tone, quietFill) : text;
+            fill = chipOn ? new SolidColorBrush(Token("ButtonChipOn")) : new SolidColorBrush(Token(filled ? "ButtonQuietFilled" : "ButtonQuietFill"));
+            // No Brushes.Transparent: fading from transparent white flashes.
+            edge = chipOn ? new SolidColorBrush(Token("ButtonQuietHoverEdge"), 0) : new SolidColorBrush(Token("ButtonQuietEdge"));
+            content = new SolidColorBrush(WhiteText || Accent is null || IsToggle ? text : iconColor);
             hoverFill = new SolidColorBrush(Token("ButtonQuietHoverFill"));
             hoverEdge2 = new SolidColorBrush(Token("ButtonQuietHoverEdge"));
         }

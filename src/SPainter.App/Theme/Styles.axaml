@@ -137,7 +137,7 @@
                 <SolidColorBrush x:Key="TextControlBackgroundDisabled" Color="{DynamicResource SurfaceInputDisabledColor}" />
                 <SolidColorBrush x:Key="TextControlBorderBrush" Color="{DynamicResource BorderColor}" />
                 <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="{DynamicResource BorderHoverColor}" />
-                <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="{DynamicResource AccentColor}" />
+                <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="{DynamicResource BorderMidHoverColor}" />
                 <SolidColorBrush x:Key="TextControlBorderBrushDisabled" Color="{DynamicResource SeparatorColor}" />
                 <Thickness x:Key="TextControlBorderThemeThickness">1</Thickness>
                 <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
@@ -163,7 +163,7 @@
                 <SolidColorBrush x:Key="ComboBoxBackgroundUnfocused" Color="{DynamicResource SurfaceMenuColor}" />
                 <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="{DynamicResource BorderHoverColor}" />
                 <SolidColorBrush x:Key="ComboBoxBorderBrushPointerOver" Color="{DynamicResource BorderStrongColor}" />
-                <SolidColorBrush x:Key="ComboBoxBorderBrushPressed" Color="{DynamicResource AccentColor}" />
+                <SolidColorBrush x:Key="ComboBoxBorderBrushPressed" Color="{DynamicResource BorderMidHoverColor}" />
                 <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="{DynamicResource SurfaceMenuColor}" />
                 <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="{DynamicResource BorderHoverColor}" />
                 <Thickness x:Key="ComboBoxDropDownBorderThickness">1</Thickness>
@@ -326,7 +326,7 @@
 
   <!-- Progress bar: slim accent bar on a dark track. -->
   <Style Selector="ProgressBar">
-    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource SliderFillBrush}" />
     <Setter Property="Background" Value="{DynamicResource SurfaceTrackBrush}" />
     <Setter Property="MinHeight" Value="{DynamicResource SizeProgress}" />
     <Setter Property="Height" Value="{DynamicResource SizeProgress}" />
@@ -361,14 +361,14 @@
 
   <!-- Shelf tiles -->
   <Style Selector="StackPanel.shelfItem">
-    <Setter Property="Width" Value="104" />
+    <Setter Property="Width" Value="{DynamicResource SizeTile}" />
     <Setter Property="Spacing" Value="4" />
     <Setter Property="Margin" Value="2" />
   </Style>
   <Style Selector="TextBlock.shelfName">
     <Setter Property="FontSize" Value="{DynamicResource FontSmall}" />
     <Setter Property="HorizontalAlignment" Value="Center" />
-    <Setter Property="MaxWidth" Value="100" />
+    <Setter Property="MaxWidth" Value="{DynamicResource SizeTile}" />
   </Style>
 
   <!-- Text roles -->
@@ -433,5 +433,147 @@
   </Style>
   <Style Selector="StackPanel > Border.settingRow:nth-last-child(1)">
     <Setter Property="BorderThickness" Value="0" />
+  </Style>
+
+  <!-- ===== Matte workbench layout ===== -->
+  <!-- Selected rows: lighter gray with a slim accent mark, no tinted fill. -->
+  <Style Selector="ListBoxItem">
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+  </Style>
+  <Style Selector="ListBoxItem /template/ ContentPresenter">
+    <Setter Property="BorderThickness" Value="2,0,0,0" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Padding" Value="6,0,8,0" />
+  </Style>
+  <Style Selector="ListBoxItem:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+  </Style>
+  <Style Selector="ListBoxItem:selected /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+  </Style>
+  <Style Selector="ListBoxItem:selected:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
+  </Style>
+  <Style Selector="ListBox.tiles ListBoxItem /template/ ContentPresenter">
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="BorderThickness" Value="0,0,0,2" />
+    <Setter Property="CornerRadius" Value="{DynamicResource RadiusControl}" />
+  </Style>
+  <!-- Small number box at the end of a slider. -->
+  <Style Selector="TextBox.number">
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="Padding" Value="4,0,6,1" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="TextAlignment" Value="Right" />
+    <Setter Property="FontFamily" Value="{DynamicResource MonoFont}" />
+  </Style>
+  <Style Selector="TextBox.number.centered">
+    <Setter Property="Height" Value="{DynamicResource SizeRowEffect}" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="TextAlignment" Value="Center" />
+  </Style>
+  <!-- Toast (ToastHost): slides up and fades in. -->
+  <Style Selector="Border.toast">
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderControlBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource RadiusCard}" />
+    <Setter Property="BoxShadow" Value="{DynamicResource CardShadow}" />
+    <Setter Property="Padding" Value="{DynamicResource SpaceTooltip}" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Opacity" Value="0" />
+    <Setter Property="RenderTransform" Value="translate(0px, 8px)" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <DoubleTransition Property="Opacity" Duration="{DynamicResource MotionPopupFadeMs}" />
+        <TransformOperationsTransition Property="RenderTransform" Duration="{DynamicResource MotionPopupMoveMs}" Easing="CubicEaseOut" />
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="Border.toast.shown">
+    <Setter Property="Opacity" Value="1" />
+    <Setter Property="RenderTransform" Value="translate(0px, 0px)" />
+  </Style>
+  <!-- Bar above a panel: title left, icon buttons right. -->
+  <Style Selector="Border.panelHeader">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHeaderBrush}" />
+    <Setter Property="Height" Value="{DynamicResource SizeHeader}" />
+    <Setter Property="Padding" Value="{DynamicResource SpaceHeader}" />
+  </Style>
+  <Style Selector="Border.panelHeader TextBlock.title">
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource TextStrongBrush}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.panel">
+    <Setter Property="Background" Value="{DynamicResource SurfacePanelBrush}" />
+  </Style>
+  <Style Selector="Border.toolStrip">
+    <Setter Property="Background" Value="{DynamicResource SurfacePanelBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource SeparatorBrush}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+    <Setter Property="Padding" Value="8,4" />
+  </Style>
+  <Style Selector="Border.statusBar">
+    <Setter Property="Background" Value="{DynamicResource SurfacePanelBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource SeparatorBrush}" />
+    <Setter Property="BorderThickness" Value="0,1,0,0" />
+    <Setter Property="Height" Value="{DynamicResource SizeStatusBar}" />
+    <Setter Property="Padding" Value="10,0" />
+  </Style>
+  <Style Selector="GridSplitter">
+    <Setter Property="Background" Value="{DynamicResource SeparatorBrush}" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+  </Style>
+  <!-- Icon button without a box, for header bars and rows. -->
+  <Style Selector="ctl|AccentButton.flat /template/ Border#PART_Box">
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Background" Value="{DynamicResource HoverStrongClearFill}" />
+    <Setter Property="Height" Value="{DynamicResource SizeIconButton}" />
+    <Setter Property="Width" Value="{DynamicResource SizeIconButton}" />
+  </Style>
+  <Style Selector="ctl|AccentButton.flat:pointerover /template/ Border#PART_Box">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverStrongBrush}" />
+  </Style>
+  <!-- Layer list: group chevron and drag target marks. -->
+  <Style Selector="ctl|AccentButton.flat.narrow /template/ Border#PART_Box">
+    <Setter Property="Width" Value="18" />
+    <Setter Property="Padding" Value="0" />
+  </Style>
+  <Style Selector="ListBoxItem.dropAbove /template/ ContentPresenter">
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentLightBrush}" />
+    <Setter Property="BorderThickness" Value="0,2,0,0" />
+  </Style>
+  <Style Selector="ListBoxItem.dropBelow /template/ ContentPresenter">
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentLightBrush}" />
+    <Setter Property="BorderThickness" Value="0,0,0,2" />
+  </Style>
+  <Style Selector="ListBoxItem.dropInto /template/ ContentPresenter">
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentLightBrush}" />
+    <Setter Property="BorderThickness" Value="2" />
+  </Style>
+  <!-- Mask effects in the layer list: a guide line below the layer, lower and quieter rows. -->
+  <Style Selector="Border.effectGuide">
+    <Setter Property="BorderBrush" Value="{DynamicResource TextMutedBrush}" />
+    <Setter Property="BorderThickness" Value="1,0,0,0" />
+    <Setter Property="Padding" Value="8,0,0,0" />
+  </Style>
+  <Style Selector="ctl|ListRow.effect /template/ Border#PART_Line">
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+  </Style>
+  <Style Selector="ctl|ListRow.effect /template/ Grid#PART_Grid">
+    <Setter Property="MinHeight" Value="{DynamicResource SizeRowEffect}" />
+  </Style>
+  <Style Selector="ctl|ListRow.effect /template/ TextBlock#PART_Title">
+    <Setter Property="FontSize" Value="{DynamicResource FontSmall}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+  </Style>
+  <Style Selector="ctl|ListRow.effect /template/ ctl|AccentButton#PART_Eye /template/ Border#PART_Box">
+    <Setter Property="Height" Value="{DynamicResource SizeRowEffect}" />
   </Style>
 </Styles>

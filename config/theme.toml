@@ -2,57 +2,62 @@
 # In XAML heißt jede Farbe <Name>Brush und <Name>Color.
 
 [accent]
-Accent       = "#009294"           # Standard-Akzent
-AccentDark   = "#026C70"           # gedrückt
-AccentBright = "#14A8AA"           # Maus darüber
-AccentLight  = "#4FD1D4"           # heller Text auf dunkel
-AccentTint   = "#0E2B2D"           # ausgewählte Zeile
-AccentTint2  = "#102A2C"           # zweite Tönung
-AccentLine   = "#5FA3A4"           # Linien
-AccentA1A    = "#1A009294"         # Akzent 10 %
-AccentA38    = "#38009294"         # Akzent 22 %
-AccentA66    = "#66009294"         # Akzent 40 %, Textauswahl
+Accent       = "#37604F"           # Standard-Akzent: Tannengrün
+AccentDark   = "#2C4D3F"           # gedrückt
+AccentBright = "#44745F"           # Maus darüber
+AccentLight  = "#9CC7B2"           # heller Text auf dunkel
+AccentTint   = "#1C2B24"           # ausgewählte Zeile
+AccentTint2  = "#1E2E27"           # zweite Tönung
+AccentLine   = "#55806D"           # Linien
+AccentA1A    = "#1A37604F"         # Akzent 10 %
+AccentA38    = "#3837604F"         # Akzent 22 %
+AccentA66    = "#6637604F"         # Akzent 40 %, Textauswahl
 
 [surface]
-SurfaceWindow        = "#0D0E10"   # Fenster
-SurfacePanel         = "#121215"   # Panels
-SurfaceInput         = "#111113"   # Eingabefelder, Menüleiste
+SurfaceWindow        = "#131416"   # Fenster
+SurfacePanel         = "#1A1B1E"   # Panels
+SurfaceInput         = "#111214"   # Eingabefelder, Menüleiste
 SurfaceInputDisabled = "#17181B"   # gesperrte Felder
-SurfaceMenu          = "#1D1D21"   # Menüs, Buttons
-SurfaceRaised        = "#202127"   # Tooltips, Karten
-SurfaceHover         = "#26262A"   # Maus darüber
-SurfacePressed       = "#2A2A30"   # gedrückt
-SurfaceHoverStrong   = "#36363E"   # Maus über Button
-SurfaceTrack         = "#3A3A42"   # Fortschritt, Schalter
-SurfaceDialog        = "#171B21"   # Dialoge
+SurfaceMenu          = "#1F2125"   # Menüs, Buttons
+SurfaceRaised        = "#25272B"   # Tooltips, Karten
+SurfaceHover         = "#26282D"   # Maus darüber
+SurfacePressed       = "#2C2E33"   # gedrückt
+SurfaceHoverStrong   = "#34373D"   # Maus über Button
+SurfaceTrack         = "#3A3D44"   # Fortschritt, Schalter
+SurfaceDialog        = "#1A1B1E"   # Dialoge
+SurfaceHeader        = "#212327"   # Kopfbalken der Panels und Gruppen
+SurfaceSelected      = "#2E3036"   # ausgewählte Zeile
+SurfaceChipOn        = "#383B42"   # aktiver Chip, angehakte Box
+SliderHandle         = "#D4D6DA"   # schmaler Griff der Regler
+SliderFill           = "#6D727C"   # gefüllter Teil der Regler
 Card                 = "#12FFFFFF" # Karte
 CardBorder           = "#24FFFFFF" # Rand der Karte
-Overlay              = "#C0121215" # Karte über der 3D-Ansicht
+Overlay              = "#E01A1B1E" # Karte über der 3D-Ansicht
 Lock                 = "#30121215" # Abdunkeln beim Bake
-Region               = "#121215"   # Docking-Bereiche
+Region               = "#1A1B1E"   # Docking-Bereiche
 
 [line]
-Divider        = "#14FFFFFF"       # feine Linie zwischen Zeilen und Sektionen
-Separator      = "#2B2B2F"
-Border         = "#34343A"
-BorderControl  = "#3A3A40"
-BorderHover    = "#4A4A52"
-BorderMid      = "#55555C"
-BorderMidHover = "#6A6A72"
-BorderStrong   = "#8E8E98"
+Divider        = "#10FFFFFF"       # feine Linie zwischen Zeilen und Sektionen
+Separator      = "#2C2E33"
+Border         = "#2C2E33"
+BorderControl  = "#34363C"
+BorderHover    = "#4A4D55"
+BorderMid      = "#55585F"
+BorderMidHover = "#6A6E77"
+BorderStrong   = "#8E929B"
 
 [text]
-TextStrong    = "#F2F2F5"          # Überschriften
-Text          = "#D6D6DC"          # normaler Text
-TextMenu      = "#B8B8C0"
-TextIcon      = "#A8A8B0"
-TextMuted     = "#9AA4B2"          # blass
+TextStrong    = "#F0F1F4"          # Überschriften
+Text          = "#DCDEE2"          # normaler Text
+TextMenu      = "#C2C5CC"
+TextIcon      = "#B0B4BC"
+TextMuted     = "#8B8F98"          # blass
 TextHint      = "#8D8D96"
 TextSubtle    = "#77777F"
 TextFaint     = "#6D6D76"
 TextDisabled  = "#5F5F68"
 TextGhost     = "#3F3F46"
-OnAccent      = "#1A1A1C"          # Text auf Akzent
+OnAccent      = "#EEF0F3"          # Text auf Akzent
 TextSelection = "#668A94A6"
 
 [status]
@@ -76,11 +81,13 @@ ButtonTextDarker     = "#2A2A2A"   # Text, wenn Dunkel nicht reicht
 ButtonTextLight      = "#EEEEEE"   # Text auf dunklem Button
 ButtonSoftText       = "#E6E6EA"   # hellgrauer Text bei Umriss-Buttons
 ButtonQuietText      = "#D6D6DC"   # Text grauer Button
-ButtonQuietFill      = "#1D1D21"   # Fläche grauer Button
-ButtonQuietFilled    = "#2A2A30"   # Fläche grauer, gefüllter Button
-ButtonQuietEdge      = "#44444B"   # Rand grauer Button
-ButtonQuietHoverFill = "#36363E"
-ButtonQuietHoverEdge = "#8E8E98"
+ButtonQuietFill      = "#1F2125"   # Fläche grauer Button
+ButtonQuietFilled    = "#2E3036"   # Fläche grauer, gefüllter Button
+ButtonQuietEdge      = "#34363C"   # Rand grauer Button
+ButtonQuietHoverFill = "#34373D"
+ButtonQuietHoverEdge = "#6A6E77"
+ButtonChipOn         = "#383B42"   # eingeschalteter Chip
+ButtonQuietOff       = "#8B8F98"   # ausgeschalteter Chip
 ButtonConfirm        = "#5FD97A"   # Haken nach dem Klick
 
 [shadow]
@@ -101,6 +108,7 @@ MonoFont = "Consolas, monospace"   # Schrift für Werte und Log
 "Green"          = "#3FB950"
 "Emerald"        = "#2FBF8F"
 "3HillsIT"       = "#009294"
+"Fir Green"      = "#37604F"
 "Cyan"           = "#22B8D6"
 "Sky"            = "#3B9EE8"
 "Blue"           = "#4C7DF0"

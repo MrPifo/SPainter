@@ -11,7 +11,9 @@
       </ctl:Section>
     </DataTemplate>
     <DataTemplate DataType="vm:SectionViewModel">
-      <ctl:SectionHeader Kind="{Binding Kind}" Text="{Binding Title}" />
+      <Border Classes="panelHeader">
+        <ctl:SectionHeader Kind="{Binding Kind}" Text="{Binding Title}" />
+      </Border>
     </DataTemplate>
     <DataTemplate DataType="vm:NumberViewModel">
       <ctl:ParameterRow Label="{Binding Label}" Minimum="{Binding Min}" Maximum="{Binding Max}" Value="{Binding Value}" ToolTip.Tip="{Binding Description}" />
@@ -55,6 +57,6 @@
     </DataTemplate>
   </UserControl.DataTemplates>
   <ScrollViewer>
-    <ItemsControl ItemsSource="{Binding Items}" Margin="{DynamicResource SpacePanel}" />
+    <ItemsControl ItemsSource="{Binding Items}" />
   </ScrollViewer>
 </UserControl>

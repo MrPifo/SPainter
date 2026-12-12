@@ -4,33 +4,35 @@
              xmlns:ctl="using:SPainter.App.Controls"
              x:Class="SPainter.App.Views.TextureSetsView"
              x:DataType="vm:TextureSetsToolViewModel">
-  <ScrollViewer>
-    <StackPanel Margin="{DynamicResource SpacePanel}">
-      <ctl:SectionHeader Kind="Title" Text="{Binding MeshName}" />
-      <ctl:Section Title="Texture Sets">
-        <StackPanel Spacing="2">
-          <ListBox ItemsSource="{Binding Sets}" SelectedItem="{Binding Selected}" Background="Transparent">
-            <ListBox.ItemTemplate>
-              <DataTemplate x:DataType="vm:TextureSetItemViewModel">
-                <ctl:ListRow Title="{Binding Name}" Detail="{Binding Detail}" />
-              </DataTemplate>
-            </ListBox.ItemTemplate>
-          </ListBox>
-          <ctl:ChoiceField Label="Resolution" ItemsSource="{x:Static vm:TextureSetsToolViewModel.Resolutions}" SelectedItem="{Binding Resolution}"
-                           ToolTip.Tip="Map size of the selected texture set" />
-        </StackPanel>
-      </ctl:Section>
-      <ctl:Section Title="Parts">
-        <StackPanel Spacing="2">
-          <ItemsControl ItemsSource="{Binding Parts}">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="vm:PartItemViewModel">
-                <ctl:ListRow ShowToggle="True" IsOn="{Binding Visible}" Title="{Binding Name}" ToggleTip="Show or hide this part" />
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-        </StackPanel>
-      </ctl:Section>
-    </StackPanel>
-  </ScrollViewer>
+  <Border Classes="toolStrip">
+    <Grid ColumnDefinitions="*,Auto,Auto">
+      <ctl:AccentComboBox Size="Small" HorizontalAlignment="Stretch" ItemsSource="{Binding Sets}" SelectedItem="{Binding Selected}" ToolTip.Tip="Texture set">
+        <ctl:AccentComboBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:TextureSetItemViewModel">
+            <TextBlock Text="{Binding Name}" />
+          </DataTemplate>
+        </ctl:AccentComboBox.ItemTemplate>
+      </ctl:AccentComboBox>
+      <ctl:AccentComboBox Grid.Column="1" Size="Small" Margin="6,0,0,0" ItemsSource="{x:Static vm:TextureSetsToolViewModel.Resolutions}" SelectedItem="{Binding Resolution}"
+                          ToolTip.Tip="Map size of the selected texture set" />
+      <ctl:AccentButton Grid.Column="2" Classes="flat" Size="Small" Icon="table" Margin="4,0,0,0" ToolTip.Tip="Mesh parts">
+        <ctl:AccentButton.Flyout>
+          <Flyout Placement="BottomEdgeAlignedLeft">
+            <StackPanel Width="240" Spacing="4">
+              <TextBlock Text="{Binding MeshName}" Classes="muted" TextWrapping="Wrap" />
+              <ScrollViewer MaxHeight="360">
+                <ItemsControl ItemsSource="{Binding Parts}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:PartItemViewModel">
+                      <ctl:ListRow ShowToggle="True" UseEye="True" IsOn="{Binding Visible}" Title="{Binding Name}" ToggleTip="Show or hide this part" />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </StackPanel>
+          </Flyout>
+        </ctl:AccentButton.Flyout>
+      </ctl:AccentButton>
+    </Grid>
+  </Border>
 </UserControl>

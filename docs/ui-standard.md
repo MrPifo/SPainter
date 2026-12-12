@@ -92,13 +92,13 @@ Ein Wert kommt in eine TOML-Datei, wenn er Aussehen, Bediengefühl oder eine tec
 | Jedes Dropdown | `ctl:AccentComboBox` | `Size`, `Icon`, `EnableSearch` |
 | Erklärung oder Hinweis | `ctl:InfoTip` | `Text`, `Title`, `Kind` Info/Warning. Auch `Tip` an `ParameterRow` und `ChoiceField` |
 | Icon | `ctl:LucideIcon` | Datei aus `Assets/icons` |
-| Zahlenwert mit Slider | `ctl:ParameterRow` | `Label`, `Value`, `Minimum`, `Maximum`, `Tip`, `IsInteger` (ganze Zahlen, Slider rastet ein). Ein Drag ergibt einen Undo-Schritt. Zahlen, die nur Stufen haben (zum Beispiel Rays als 2er-Potenz), als `ChoiceField` |
+| Zahlenwert mit Slider | `ctl:ParameterRow` (normaler Slider plus kleines Zahlenfeld; `Classes="inline"` für die Werkzeugleiste) | `Label`, `Value`, `Minimum`, `Maximum`, `Tip`, `IsInteger` (ganze Zahlen, Slider rastet ein). Ein Drag ergibt einen Undo-Schritt. Zahlen, die nur Stufen haben (zum Beispiel Rays als 2er-Potenz), als `ChoiceField` |
 | Farbwert | `ctl:ColorField` | `Label`, `Color`, `Hex`, `Error`, `IsAlphaEnabled`. Klick aufs Farbfeld öffnet den Color Picker (Rad, Helligkeit, Alpha, RGB/HSV, Hex). Nie einen eigenen Picker bauen |
 | Bild-Datei (Textur-Parameter) | `ctl:TextureField` | `Label`, `Path`. Vorschau, Auswahl, Entfernen |
 | Tastenkombination festlegen | `ctl:ShortcutField` | `Gesture`, `Captured`. Klick startet die Aufnahme, nie ein TextBox |
 | Abschnitt in Panel oder Dialog (aufklappbar) | `ctl:Section` | `Title`, `StateKey`. Trennlinie, Pfeil, merkt sich zu/auf. Nie eine eigene Überschrift plus Inhalt bauen |
 | Überschrift im Panel | `ctl:SectionHeader` | `Kind` Section (GROSS, 11, fett) oder Title |
-| Aktionsleiste oben im Panel | `ctl:PanelToolbar` | Darin `AccentButton Size="Small"` |
+| Kopfbalken eines Panels | `Border Classes="panelHeader"` | Titel `TextBlock Classes="title"`, rechts `AccentButton Classes="flat" Size="Small"` |
 | Listenzeile | `ctl:ListRow` | `Title`, `Detail`, `ShowToggle`, `IsOn` |
 | Auswahl mit Beschriftung | `ctl:ChoiceField` | `Label`, `ItemsSource`, `SelectedItem` |
 | Ein/Aus mit Beschriftung | `ctl:ToggleField` | `Label`, `IsOn` |
@@ -124,7 +124,7 @@ Ein Wert kommt in eine TOML-Datei, wenn er Aussehen, Bediengefühl oder eine tec
 - Schrift Inter, Grundgröße 12. Abschnittstitel 11 fett GROSS. Titel 13
 - Radius: Karten 2, Eingaben, Dropdowns und Buttons 3
 - Höhen: Small 26, Medium 32, Big 38. Elemente in einer Reihe sind gleich hoch
-- Akzent Teal `#009294`. Primär gefüllt mit Akzent, ein Primärbutton pro Bereich
+- Akzent Tannengrün `#37604F`. Primär gefüllt mit Akzent, ein Primärbutton pro Bereich. Matt: keine farbigen Ränder; Auswahl = hellere Fläche (plus 2px Akzentstreifen in Listen); aktiver Chip grau, nur das aktive Werkzeug in Akzent
 - Destruktiv: `Accent="{DynamicResource DangerColor}"`, nur für Löschen und Entfernen
 - Dialoge sind echte Fenster, dunkel, Margin 20
 
@@ -142,3 +142,7 @@ Außerdem dürfen `Styles.axaml` und `Controls.axaml` keine Farbcodes enthalten.
 - `AccentButton.cs` berechnet Hover- und Textfarben aus der Akzentfarbe (Kontrast nach WCAG). Diese Grautöne stehen im Code
 - `App.axaml`: `CustomAccentColor` für FluentAvalonia
 - Schatten (`BoxShadow`) stehen als Text in den Theme-Dateien
+
+## Toast
+
+Kurze Rückmeldung ohne Klick (z. B. nach dem Speichern): `ToastHost.Show("…", ToastKind.Success|Info|Error)`. Dauer: `toast-ms` in `config/style.toml`. Kein Dialog für reine Erfolgsmeldungen.

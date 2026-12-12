@@ -35,7 +35,7 @@ public static class AppServices
         set { _viewport = value; if (value != null) GpuReady?.Invoke(); }
     }
     static Viewport.ViewportControl? _viewport;
-    /// <summary>The 2D UV view, once its tab has been shown.</summary>
+    /// <summary>The 2D UV view beside the 3D view.</summary>
     public static Viewport.ViewportControl? UvView { get; set; }
 
     /// <summary>Another part of the app (bake panel) asks both viewports to show a channel or bake map.</summary>
@@ -106,6 +106,7 @@ public static class AppServices
         Session = session;
         Gpu?.Engine.ResetPaint();
         Gpu?.ResetBake();
+        _bakeCache.Clear();
         WirePaint();
         WireRecent();
         SessionReplaced?.Invoke(session);
@@ -128,13 +129,62 @@ public static class AppServices
         session.PaintProvider = () => Gpu == null ? session.LoadedPaint.Values
             : Gpu.Engine.ExportPaint(session.Project.Descendants().Select(n => n.Id)).Select(b => new SPainter.IO.ProjectFiles.PaintData(b.Target.Value, b.Size, b.IsMask, b.Textures))
                 .Concat(session.LoadedPaint.Values.Where(p => !Gpu.Engine.HasPaint(new SPainter.Core.Document.EntityId(p.Target)))).ToList();
+        session.BakeProvider = () => Gpu == null ? session.LoadedBake.Values : CollectBakes(session, Gpu);
         session.SelectionChanged += () => Brush.UpdateTarget(session.PaintTarget);
         Brush.UpdateTarget(session.PaintTarget);
         if (Gpu != null) Gpu.Engine.PaintSource = PaintSource;
+        if (Gpu != null) Gpu.Engine.BakeSource = BakeSource;
     }
 
     internal static SPainter.Engine.PaintBlob? PaintSource(SPainter.Core.Document.EntityId id) =>
         Session.LoadedPaint.TryGetValue(id.Value, out var p) ? new SPainter.Engine.PaintBlob(id, p.Size, p.IsMask, p.Textures) : null;
+
+    // ---------- Baked maps in the project file ----------
+
+    // Packing takes a moment, so it happens once per bake and set (autosave reuses it).
+    static readonly Dictionary<string, (long Stamp, SPainter.IO.ProjectFiles.BakeData Data)> _bakeCache = [];
+    static long _restored;
+
+    static List<SPainter.IO.ProjectFiles.BakeData> CollectBakes(EditorSession session, GpuContext gpu)
+    {
+        var result = new List<SPainter.IO.ProjectFiles.BakeData>();
+        var settings = System.Text.Json.JsonSerializer.Serialize(gpu.AppliedBake);
+        var bits = AppConfig.Behavior.Bake;
+        foreach (var set in session.Project.ActiveSets)
+        {
+            if (gpu.Engine.BakeStamp(set) is not { } stamp)
+            {
+                if (session.LoadedBake.TryGetValue(set.Name, out var untouched)) result.Add(untouched);
+                continue;
+            }
+            if (!_bakeCache.TryGetValue(set.Name, out var cached) || cached.Stamp != stamp)
+            {
+                var bake = gpu.Engine.ExportBake(set)!;
+                var maps = SPainter.IO.ProjectFiles.BakeCodec.Encode(set.Resolution, bake.Maps, bits.StoredColorBits, bits.StoredMonoBits);
+                _bakeCache[set.Name] = cached = (stamp, new(set.Name, set.Resolution, bake.CurvatureGain, settings, maps));
+            }
+            result.Add(cached.Data);
+        }
+        return result;
+    }
+
+    static SPainter.Engine.BakedSet? BakeSource(SPainter.Core.Document.TextureSet set, int size)
+    {
+        if (Session.TakeBake(set.Name, size) is not { } data) return null;
+        try
+        {
+            var maps = SPainter.IO.ProjectFiles.BakeCodec.Decode(size, data.Maps);
+            var stamp = --_restored; // negative: never collides with a fresh bake
+            _bakeCache[set.Name] = (stamp, data);
+            if (System.Text.Json.JsonSerializer.Deserialize<SPainter.Core.Document.BakeValues>(data.Settings) is { } values) Gpu?.RestoreBakeSettings(values);
+            return new(data.CurvatureGain, maps, stamp);
+        }
+        catch (Exception e)
+        {
+            Log<EditorSession>().LogWarning(e, "Stored mesh maps of {Set} could not be read", set.Name);
+            return null;
+        }
+    }
 
     static void Autosave()
     {
@@ -161,7 +211,8 @@ public static class AppServices
         var env = Environments.Find(System.Environment.GetEnvironmentVariable("SPAINTER_ENV") ?? ViewportPrefs.Current.Environment ?? "") ?? Environments.Entries[0];
         Gpu = new GpuContext(compositorLuid, debug && System.Environment.GetEnvironmentVariable("SPAINTER_GPU_DEBUG") == "1", Logging, env);
         Gpu.Engine.PaintSource = PaintSource;
-        Gpu.BakeActiveChanged += active => { IsBaking = active; BakeActiveChanged?.Invoke(active); };
+        Gpu.Engine.BakeSource = BakeSource;
+        Gpu.BakeActiveChanged += active => { IsBaking = active; if (!active) Session.MarkDirty(); BakeActiveChanged?.Invoke(active); };
         Gpu.BakeProgressChanged += () => BakeProgressChanged?.Invoke();
         Gpu.Engine.ImageLoader = path =>
         {
@@ -228,6 +279,9 @@ public sealed class GpuContext : IDisposable
     public event Action<bool>? BakeActiveChanged;
     /// <summary>Raised after every bake step.</summary>
     public event Action? BakeProgressChanged;
+
+    /// <summary>The settings the maps of an opened project were baked with, so the outdated hint stays right.</summary>
+    public void RestoreBakeSettings(BakeValues values) { if (_bakeApplied == null) Apply(values); }
 
     /// <summary>Forgets what was baked (another project was opened). The next sync takes the new project's settings.</summary>
     public void ResetBake() { _bakeApplied = null; _bakeRequested = false; }

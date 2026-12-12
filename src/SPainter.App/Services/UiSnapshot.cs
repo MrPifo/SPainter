@@ -15,7 +15,8 @@ static class UiSnapshot
     public static async Task RunAsync(Window window, string folder)
     {
         Directory.CreateDirectory(folder);
-        await Task.Delay(4000);
+        await Task.Delay(int.TryParse(Environment.GetEnvironmentVariable("SPAINTER_SNAPSHOT_DELAY"), out var ms) ? ms : 4000);
+        if (Environment.GetEnvironmentVariable("SPAINTER_SNAPSHOT_TOOL") == "1") { AppServices.Brush.Tool = SPainter.Application.Painting.PaintTool.Paint; await Task.Delay(500); }
         Save(window, Path.Combine(folder, "window.png"));
         if (Environment.GetEnvironmentVariable("SPAINTER_SNAPSHOT_RECENT") == "1")
         {

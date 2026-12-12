@@ -27,6 +27,18 @@ public sealed class EditorSession : IDisposable
     public IReadOnlyDictionary<Guid, PaintData> LoadedPaint { get; private set; } = new Dictionary<Guid, PaintData>();
     /// <summary>Supplies painted pixels when saving. Set by the app (GPU readback).</summary>
     public Func<IEnumerable<PaintData>>? PaintProvider { get; set; }
+    readonly Dictionary<string, BakeData> _loadedBake = [];
+    /// <summary>Stored mesh maps of the opened file that the GPU has not taken yet (by texture set name).</summary>
+    public IReadOnlyDictionary<string, BakeData> LoadedBake => _loadedBake;
+    public Func<IEnumerable<BakeData>>? BakeProvider { get; set; }
+    public BakeData? TakeBake(string set, int size) => _loadedBake.TryGetValue(set, out var b) && b.Size == size && _loadedBake.Remove(set) ? b : null;
+    /// <summary>Something outside the command bus changed what the file would contain (a bake).</summary>
+    public void MarkDirty()
+    {
+        if (IsDirty) return;
+        IsDirty = true;
+        FileStateChanged?.Invoke();
+    }
     /// <summary>Runs an action on the UI thread. Set by the app at startup.</summary>
     public Action<Action> Post { get; set; } = a => a();
     public event Action? SelectionChanged;
@@ -61,19 +73,23 @@ public sealed class EditorSession : IDisposable
     public static LoadedProject Read(string path, string meshCache)
     {
         var (project, paint) = ProjectFile.LoadWithPaint(path, meshCache);
-        return new LoadedProject(project, paint.ToDictionary(p => p.Target));
+        return new LoadedProject(project, paint.ToDictionary(p => p.Target), ProjectFile.LoadBakes(path));
     }
 
     /// <summary>Creates the session for a project read with <see cref="Read"/>. On the UI thread.</summary>
-    public static EditorSession FromLoaded(string path, LoadedProject loaded, ILogger? log = null) =>
-        new(loaded.Project, log) { FilePath = path, LoadedPaint = loaded.Paint };
+    public static EditorSession FromLoaded(string path, LoadedProject loaded, ILogger? log = null)
+    {
+        var session = new EditorSession(loaded.Project, log) { FilePath = path, LoadedPaint = loaded.Paint };
+        foreach (var b in loaded.Bakes) session._loadedBake[b.Set] = b;
+        return session;
+    }
 
     /// <summary>Saves to <paramref name="path"/> (or the current file). The project takes the file name.</summary>
     public void Save(string? path = null)
     {
         path ??= FilePath ?? throw new InvalidOperationException("No file name yet. Use Save As.");
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        ProjectFile.Save(Project, path, CollectPaint());
+        ProjectFile.Save(Project, path, CollectPaint(), CollectBakes());
         FilePath = path;
         IsDirty = false;
         _log.LogInformation("Saved {Path} in {Ms:0} ms", path, sw.Elapsed.TotalMilliseconds);
@@ -82,7 +98,8 @@ public sealed class EditorSession : IDisposable
     }
 
     /// <summary>Writes a recovery copy without changing the file name or the dirty flag.</summary>
-    public void SaveRecoveryCopy(string path) => ProjectFile.Save(Project, path, CollectPaint());
+    public void SaveRecoveryCopy(string path) => ProjectFile.Save(Project, path, CollectPaint(), CollectBakes());
+    List<BakeData> CollectBakes() => (BakeProvider?.Invoke() ?? _loadedBake.Values).ToList();
 
     /// <summary>Painted pixels of all paint targets still in the document.</summary>
     List<PaintData> CollectPaint()
@@ -123,6 +140,8 @@ public sealed class EditorSession : IDisposable
     {
         foreach (var c in set.Changes)
         {
+            // Another mesh: the stored maps belong to the old one.
+            if (c is MeshReplaced) _loadedBake.Clear();
             if (c is MeshReplaced)
             {
                 if (ActiveTextureSet.IsOrphaned || !Project.TextureSets.Contains(ActiveTextureSet))
@@ -214,4 +233,4 @@ sealed class MeshWatcher : IDisposable
 }
 
 /// <summary>A project read from disk, not yet in a session.</summary>
-public sealed record LoadedProject(Project Project, IReadOnlyDictionary<Guid, PaintData> Paint);
+public sealed record LoadedProject(Project Project, IReadOnlyDictionary<Guid, PaintData> Paint, IReadOnlyList<BakeData> Bakes);
