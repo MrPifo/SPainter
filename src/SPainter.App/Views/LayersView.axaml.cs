@@ -3,6 +3,8 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
+using SPainter.App.Controls;
 using Avalonia.VisualTree;
 using SPainter.App.ViewModels;
 using SPainter.Core.Document;
@@ -60,10 +62,13 @@ public partial class LayersView : UserControl
         yield return Item("Instance of Selected", () => vm.AddInstanceCommand.Execute(null), vm.Selected?.Layer is FillLayer or PaintLayer);
         yield return Item("Group", () => vm.AddGroupCommand.Execute(null));
         yield return new Separator();
-        var masks = new MenuItem { Header = "Mask", IsEnabled = vm.Selected != null };
-        foreach (var type in MaskTypes.All) masks.Items.Add(Item(type.DisplayName, () => vm.AddMask(type.TypeId)));
-        yield return masks;
+        yield return Item("Mask...", () => Pick(MaskPickerMode.Generator, vm.SetGenerator), vm.Selected != null);
+        yield return Item("Mask Effect...", () => Pick(MaskPickerMode.Effect, type => { if (type != null) vm.AddMask(type.TypeId); }), vm.Selected != null);
     }
+
+    /// <summary>After the menu has closed: the picker opens at the add button.</summary>
+    void Pick(MaskPickerMode mode, Action<MaskType?> picked) =>
+        Dispatcher.UIThread.Post(() => MaskPickerPanel.Show(AddButton, mode, false, picked));
 
     IEnumerable<Control> ContextItems()
     {

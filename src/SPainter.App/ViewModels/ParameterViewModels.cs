@@ -22,15 +22,18 @@ public interface IDragEdit
     void EndDrag();
 }
 
-public sealed class SectionViewModel(string title, HeaderKind kind = HeaderKind.Section) : PropertyRowViewModel
+public sealed class SectionViewModel(string title, HeaderKind kind = HeaderKind.Section, bool collapsed = false) : PropertyRowViewModel
 {
+    /// <summary>Closed until the user opens it.</summary>
+    public bool StartsCollapsed { get; } = collapsed;
     public string Title { get; } = title;
     public HeaderKind Kind { get; } = kind;
 }
 
 /// <summary>One collapsible section of the properties panel.</summary>
-public sealed class PropertyGroupViewModel(string title, IReadOnlyList<PropertyRowViewModel> rows)
+public sealed class PropertyGroupViewModel(string title, IReadOnlyList<PropertyRowViewModel> rows, bool collapsed = false)
 {
+    public bool StartsCollapsed { get; } = collapsed;
     public string Title { get; } = title;
     public string Key => "properties." + Title;
     public IReadOnlyList<PropertyRowViewModel> Rows { get; } = rows;
@@ -200,17 +203,58 @@ public sealed partial class MaskHeaderViewModel : PropertyRowViewModel
     [RelayCommand] void Select() { _session.SelectMask(Mask); Services.AppServices.Brush.Tool = SPainter.Application.Painting.PaintTool.Paint; }
 }
 
-/// <summary>Dropdown that adds a mask effect to the layer.</summary>
-public sealed partial class AddMaskViewModel(EditorSession session, Layer layer) : PropertyRowViewModel
+/// <summary>The mask field: chooses the generator of a layer.</summary>
+public sealed partial class GeneratorViewModel : PropertyRowViewModel
 {
-    public IReadOnlyList<string> Options { get; } = MaskTypes.All.Select(t => t.DisplayName).ToList();
-    [ObservableProperty] public partial string? Selected { get; set; }
+    readonly EditorSession _session;
+    readonly Layer _layer;
+    [ObservableProperty] public partial string Title { get; set; } = "";
+    [ObservableProperty] public partial string Detail { get; set; } = "";
+    [ObservableProperty] public partial string Icon { get; set; } = "";
+    [ObservableProperty] public partial Avalonia.Media.IImage? Preview { get; set; }
+    public bool IsPaintable => _layer.Generator?.Type.Category == MaskCategory.Paint;
 
-    partial void OnSelectedChanged(string? value)
+    public GeneratorViewModel(EditorSession session, Layer layer)
     {
-        if (value == null) return;
-        var type = MaskTypes.All.First(t => t.DisplayName == value);
-        session.Bus.Execute(new AddMaskCommand(layer, MaskEffect.Create(type.TypeId)));
+        _session = session; _layer = layer;
+        Sync();
+    }
+
+    public override void Sync()
+    {
+        var mask = _layer.Generator;
+        Title = mask?.Name ?? "No generator";
+        Detail = mask == null ? "Click to choose" : MaskPickerPanel.CategoryName(mask.Type.Category);
+        Icon = MaskPickerPanel.IconFor(mask?.Type);
+        Preview = mask == null ? null : Services.MaskPreviews.Get(mask.Type, mask.Parameters);
+    }
+
+    [RelayCommand] void Pick(MaskType? type) => SetGenerator(_session, _layer, type);
+    [RelayCommand]
+    void Paint()
+    {
+        if (_layer.Generator is not { } mask) return;
+        _session.SelectMask(mask);
+        Services.AppServices.Brush.Tool = SPainter.Application.Painting.PaintTool.Paint;
+    }
+
+    public static void SetGenerator(EditorSession session, Layer layer, MaskType? type)
+    {
+        if (type != null && layer.Generator?.Type == type) return;
+        var selected = session.ActiveMask != null && session.ActiveMask == layer.Generator;
+        var mask = type == null ? null : MaskEffect.Create(type.TypeId);
+        session.Bus.Execute(new SetGeneratorCommand(layer, mask));
+        if (selected && mask != null) session.SelectMask(mask);
+    }
+}
+
+/// <summary>Adds a generator or filter on top of the mask stack.</summary>
+public sealed partial class AddEffectViewModel(EditorSession session, Layer layer) : PropertyRowViewModel
+{
+    [RelayCommand]
+    void Pick(MaskType? type)
+    {
+        if (type != null) session.Bus.Execute(new AddMaskCommand(layer, MaskEffect.Create(type.TypeId)));
     }
 }
 

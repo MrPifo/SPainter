@@ -176,6 +176,10 @@ public sealed class SizeStyle
     [In(20, 48)] public double Item { get; set; }
     [In(16, 48)] public double Row { get; set; }
     [In(16, 48)] public double RowEffect { get; set; }
+    [In(24, 96)] public double MaskPreview { get; set; }
+    [In(48, 128)] public double MaskTile { get; set; }
+    [In(320, 800)] public double MaskPicker { get; set; }
+    [In(240, 900)] public double MaskPickerHeight { get; set; }
     [In(2, 24)] public double Progress { get; set; }
     [In(48, 240)] public double LabelColumn { get; set; }
     [In(32, 160)] public double ValueColumn { get; set; }

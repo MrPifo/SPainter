@@ -387,6 +387,34 @@
   <Style Selector="TextBlock.muted">
     <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
   </Style>
+  <!-- Mask field and picker: flat tiles, the preview carries the look. -->
+  <!-- Wider and taller than the flyout default: the picker sizes itself (config/style.toml). -->
+  <Style Selector="FlyoutPresenter.maskPicker">
+    <Setter Property="MaxWidth" Value="900" />
+    <Setter Property="MaxHeight" Value="960" />
+    <Setter Property="Padding" Value="0" />
+  </Style>
+  <Style Selector="Button.maskField">
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Padding" Value="4" />
+  </Style>
+  <Style Selector="Button.tile">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Padding" Value="4" />
+    <Setter Property="Margin" Value="0,0,4,4" />
+  </Style>
+  <Style Selector="Border.maskPreview">
+    <Setter Property="Background" Value="{DynamicResource SurfaceMenuBrush}" />
+    <Setter Property="CornerRadius" Value="{DynamicResource RadiusControl}" />
+    <Setter Property="ClipToBounds" Value="True" />
+  </Style>
+  <Style Selector="ctl|LucideIcon.maskIcon">
+    <Setter Property="CurrentColor" Value="{DynamicResource TextMutedColor}" />
+    <Setter Property="Width" Value="18" />
+    <Setter Property="Height" Value="18" />
+  </Style>
   <Style Selector="TextBox.compact">
     <Setter Property="MinHeight" Value="{DynamicResource SizeInputCompact}" />
     <Setter Property="MinWidth" Value="0" />

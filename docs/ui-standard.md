@@ -146,3 +146,9 @@ Außerdem dürfen `Styles.axaml` und `Controls.axaml` keine Farbcodes enthalten.
 ## Toast
 
 Kurze Rückmeldung ohne Klick (z. B. nach dem Speichern): `ToastHost.Show("…", ToastKind.Success|Info|Error)`. Dauer: `toast-ms` in `config/style.toml`. Kein Dialog für reine Erfolgsmeldungen.
+
+## Masken-Auswahl
+- Das Maskenfeld ist `ctl:MaskField` (Vorschau, Name, Kategorie). Im Modus `Effect` ist es der Knopf "Add effect".
+- Ausgewählt wird immer im `MaskPickerPanel`: Kategorien links, Suche oben, Kacheln mit Graustufen-Vorschau. Kein Dropdown und kein Untermenü für Maskentypen.
+- Vorschauen kommen aus `Services/MaskPreviews` (flache Ebene). Mesh und Paint zeigen ein Icon.
+- Gemeinsame Regler liegen in den zugeklappten Sektionen "Adjust" und "Breakup".

@@ -24,7 +24,8 @@ public sealed partial class LayerItemViewModel(Layer layer, MaskEffect? mask, in
         {
             var opacity = Mask?.Opacity ?? Layer.Opacity;
             var text = opacity < 0.995f ? $"{opacity * 100:0}%" : "";
-            if (Mask != null) return $"{Mask.Blend} {text}".TrimEnd();
+            // The generator defines the mask, its blend mode has no effect.
+            if (Mask != null) return Mask == Layer.Generator ? text : $"{Mask.Blend} {text}".TrimEnd();
             return Layer.IsAnchor ? $"anchor {text}".TrimEnd() : text;
         }
     }
@@ -170,6 +171,11 @@ public sealed partial class LayersToolViewModel : ObservableObject
         _session.Bus.Execute(new RemoveLayerCommand(Selected.Layer));
     }
 
+    public void SetGenerator(MaskType? type)
+    {
+        if (Selected?.Layer is { } layer) GeneratorViewModel.SetGenerator(_session, layer, type);
+    }
+
     public void AddMask(string typeId)
     {
         if (Selected?.Layer is not { } layer) return;
@@ -257,7 +263,7 @@ public sealed partial class PropertiesToolViewModel : ObservableObject
             if (Rows[i] is not SectionViewModel { Kind: HeaderKind.Section } header || i + 1 == Rows.Count || Rows[i + 1] is SectionViewModel) { Items.Add(Rows[i]); continue; }
             var rows = new List<PropertyRowViewModel>();
             while (i + 1 < Rows.Count && Rows[i + 1] is not SectionViewModel) rows.Add(Rows[++i]);
-            Items.Add(new PropertyGroupViewModel(header.Title, rows));
+            Items.Add(new PropertyGroupViewModel(header.Title, rows, header.StartsCollapsed));
         }
     }
 
@@ -269,7 +275,12 @@ public sealed partial class PropertiesToolViewModel : ObservableObject
         {
             Rows.Add(new SectionViewModel(effect.Name, HeaderKind.Title));
             Rows.Add(new SectionViewModel($"Effect on {layer.Name}"));
-            AddEffectRows(effect);
+            if (effect == layer.Generator) AddGeneratorRows(layer);
+            else
+            {
+                AddEffectRows(effect);
+                AddSharedRows(effect);
+            }
             return;
         }
         Rows.Add(new SectionViewModel(layer?.Name ?? "No layer selected", HeaderKind.Title));
@@ -300,16 +311,46 @@ public sealed partial class PropertiesToolViewModel : ObservableObject
             foreach (var d in schema.Where(d => d.Type == ParameterType.Texture || imageSettings.Contains(d.Id))) Rows.Add(RowFor(fill, d));
         }
         Rows.Add(new SectionViewModel("Mask"));
-        foreach (var m in Enumerable.Reverse(layer.Masks)) AddEffectRows(m);
-        Rows.Add(new AddMaskViewModel(s, layer));
+        AddGeneratorRows(layer);
+        Rows.Add(new SectionViewModel("Effects"));
+        foreach (var m in Enumerable.Reverse(layer.Masks).Where(m => m != layer.Generator)) AddEffectRows(m);
+        Rows.Add(new AddEffectViewModel(s, layer));
+    }
+
+    /// <summary>The mask field and the generator's settings; no blend mode, the generator defines the mask.</summary>
+    void AddGeneratorRows(Layer layer)
+    {
+        Rows.Add(new GeneratorViewModel(_session, layer));
+        if (layer.Generator is not { } m) return;
+        AddOpacityRow(m);
+        AddOwnRows(m);
+        AddSharedRows(m);
     }
 
     void AddEffectRows(MaskEffect m)
     {
         Rows.Add(new MaskHeaderViewModel(_session, m));
         Rows.Add(ChoiceViewModel.ForEnum(_session, "Blend", "How this effect combines with the effects below.", () => m.Blend, b => LayerCommands.SetMaskBlend(m, b)));
+        AddOpacityRow(m);
+        AddOwnRows(m);
+    }
+
+    void AddOpacityRow(MaskEffect m) =>
         Rows.Add(new NumberViewModel(_session, "Opacity", "Strength of this effect.", 0, 1, () => m.Opacity, v => LayerCommands.SetMaskOpacity(m, (float)v)));
-        foreach (var d in m.Parameters.Schema.Parameters) Rows.Add(RowFor(m, d));
+    void AddOwnRows(MaskEffect m)
+    {
+        foreach (var d in m.Parameters.Schema.Parameters.Where(d => !MaskTypes.SharedIds.Contains(d.Id))) Rows.Add(RowFor(m, d));
+    }
+
+    /// <summary>The settings every generator carries, closed until needed.</summary>
+    void AddSharedRows(MaskEffect m)
+    {
+        if (!m.Type.HasSharedBlock) return;
+        var shared = m.Parameters.Schema.Parameters.Where(d => MaskTypes.SharedIds.Contains(d.Id)).ToList();
+        Rows.Add(new SectionViewModel("Adjust", collapsed: true));
+        foreach (var d in shared.Where(d => !MaskTypes.BreakupIds.Contains(d.Id))) Rows.Add(RowFor(m, d));
+        Rows.Add(new SectionViewModel("Breakup", collapsed: true));
+        foreach (var d in shared.Where(d => MaskTypes.BreakupIds.Contains(d.Id))) Rows.Add(RowFor(m, d));
     }
 
     PropertyRowViewModel RowFor(IParameterOwner owner, ParameterDescriptor d) => d.Type switch

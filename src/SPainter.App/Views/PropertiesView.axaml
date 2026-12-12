@@ -6,7 +6,7 @@
              x:DataType="vm:PropertiesToolViewModel">
   <UserControl.DataTemplates>
     <DataTemplate DataType="vm:PropertyGroupViewModel">
-      <ctl:Section Title="{Binding Title}" StateKey="{Binding Key}">
+      <ctl:Section Title="{Binding Title}" StateKey="{Binding Key}" DefaultCollapsed="{Binding StartsCollapsed}">
         <ItemsControl ItemsSource="{Binding Rows}" />
       </ctl:Section>
     </DataTemplate>
@@ -51,9 +51,15 @@
         </StackPanel>
       </Grid>
     </DataTemplate>
-    <DataTemplate DataType="vm:AddMaskViewModel">
-      <ctl:ChoiceField Label="Add Effect" ItemsSource="{Binding Options}" SelectedItem="{Binding Selected}" PlaceholderText="Choose generator or filter"
-                       ToolTip.Tip="Adds a mask generator or filter on top of the mask stack" Margin="0,10,0,6" />
+    <DataTemplate DataType="vm:GeneratorViewModel">
+      <Grid ColumnDefinitions="*,Auto" Margin="0,2,0,6">
+        <ctl:MaskField Title="{Binding Title}" Detail="{Binding Detail}" Preview="{Binding Preview}" Icon="{Binding Icon}" AllowNone="True"
+                       Picked="{Binding PickCommand}" ToolTip.Tip="Generator of this mask. Click to choose another one" />
+        <ctl:AccentButton Grid.Column="1" Size="Small" Icon="pencil" Margin="6,0,0,0" Command="{Binding PaintCommand}" IsVisible="{Binding IsPaintable}" ToolTip.Tip="Paint into this mask" />
+      </Grid>
+    </DataTemplate>
+    <DataTemplate DataType="vm:AddEffectViewModel">
+      <ctl:MaskField Mode="Effect" Title="Add effect" Picked="{Binding PickCommand}" Margin="0,8,0,6" ToolTip.Tip="Adds a generator or filter on top of the mask" />
     </DataTemplate>
   </UserControl.DataTemplates>
   <ScrollViewer>
