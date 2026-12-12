@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using SPainter.Core.Commands;
 using SPainter.Core.Document;
 using SPainter.IO.Mesh;
@@ -9,6 +10,27 @@ namespace SPainter.IO.Tests;
 public class ProjectFileTests
 {
     static string Asset(string name) => Path.Combine(AppContext.BaseDirectory, "assets", name);
+
+    [Fact]
+    public void Load_SkipsUnknownMasksAndValues()
+    {
+        var project = Project.CreateDefault();
+        var bus = new CommandBus(project);
+        var layer = project.TextureSets[0].Stack.Layers[0];
+        bus.Execute(new AddMaskCommand(layer, MaskEffect.Create("sp.mask.noise")));
+        bus.Execute(new AddMaskCommand(layer, MaskEffect.Create("sp.mask.invert")));
+        var json = JsonNode.Parse(DocumentJson.Write(project))!;
+        var masks = json["textureSets"]![0]!["layers"]![0]!["masks"]!.AsArray();
+        masks[0]!["parameters"]!["breakupType"] = "Gone";
+        masks[1]!["type"] = "sp.mask.gone";
+
+        var warnings = new List<string>();
+        var loaded = DocumentJson.Read(json.ToJsonString(), warnings);
+
+        var mask = Assert.Single(loaded.TextureSets[0].Stack.Layers[0].Masks);
+        Assert.Equal("Perlin", mask.Parameters.Get<string>("breakupType"));
+        Assert.Equal(2, warnings.Count);
+    }
 
     [Fact]
     public void SaveLoad_RoundTripsStackMasksAndMesh()

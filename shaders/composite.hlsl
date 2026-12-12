@@ -2,6 +2,7 @@
 // Accumulators: BaseColor (rgb), Material (roughness, metallic, specular, ao), Height (r), Emission (rgb).
 #include "common.hlsli"
 #include "noise.hlsli"
+#include "mask_common.hlsli"
 
 static const uint NoTexture = 0xFFFFFFFF;
 
@@ -59,53 +60,33 @@ float4 SampleImage(uint map, uint projection, float tiling, float sharpness, uin
 }
 
 // ---------- Mask effects ----------
-struct MaskConstants
+// Generators that read bakes, filters and paint. The procedural and image generators live in mask_gen.hlsl.
+float Generate(uint op, float3 P, float3 N, float2 bake, float current, out bool usedBreakup)
 {
-    uint Pos; uint Nrm; uint Bake; uint Dst;
-    uint Size; uint Op; uint Blend; float Opacity;
-    float3 BoundsMin; float InvExtent;
-    float4 Params[3];
-    uint Parent; float3 InvSize;
-    uint ThickMap; uint IdMap; uint Pad0; uint Pad1;
-};
-ConstantBuffer<MaskConstants> M : register(b0);
-
-// Root constants pack arrays tightly only as float4, so parameters are read through this helper.
-float Prm(uint i) { return M.Params[i >> 2][i & 3]; }
-
-float Breakup(float3 pn, float scale, float amount, uint seed)
-{
-    return lerp(0.5, Fbm(pn * scale, 4, 0.55, seed), amount);
-}
-
-static uint2 CurrentPx;
-float Generate(uint op, float3 P, float3 N, float2 bake, float3 pn, float current)
-{
+    usedBreakup = false;
+    // Edge wear and dirt shift their threshold with the breakup noise instead of punching holes afterwards.
+    float shift = 0;
+    if ((op == 4 || op == 5) && S.BreakupMap != NoTexture) { shift = (BreakupNoise() - 0.5) * S.Breakup * 0.6; usedBreakup = true; }
     switch (op)
     {
         case 1: return Prm(0);
-        case 2: return ContrastBalance(Fbm(pn * Prm(0), (uint)Prm(1), Prm(2), (uint)Prm(5)), Prm(3), Prm(4));
-        case 3: return ContrastBalance(1 - Cells(pn * Prm(0), (uint)Prm(3)), Prm(1), Prm(2));
-        case 4: // Edge wear: convexity above a threshold driven by amount, broken up by noise.
+        case 4: // Edge wear: convexity above a threshold driven by amount.
         {
             float convex = saturate((bake.y - 0.5) * 2);
-            float b = Breakup(pn, Prm(2), Prm(3), (uint)Prm(4));
             float threshold = 1 - Prm(0);
             float width = lerp(0.5, 0.02, Prm(1));
-            return smoothstep(threshold - width, threshold + width, convex + (b - 0.5) * 0.6);
+            return smoothstep(threshold - width, threshold + width, convex + shift);
         }
         case 5: // Dirt: concavity and occlusion.
         {
             float concave = saturate((0.5 - bake.y) * 2);
-            float occl = 1 - bake.x;
-            float v = lerp(concave, occl, Prm(2));
-            float b = Breakup(pn, Prm(3), Prm(4), (uint)Prm(5));
+            float v = lerp(concave, 1 - bake.x, Prm(2));
             float threshold = 1 - Prm(0);
             float width = lerp(0.5, 0.02, Prm(1));
-            return smoothstep(threshold - width, threshold + width, v + (b - 0.5) * 0.6);
+            return smoothstep(threshold - width, threshold + width, v + shift);
         }
-        case 6: return ContrastBalance(bake.x, Prm(0), Prm(1));
-        case 7: return ContrastBalance(bake.y, Prm(0), Prm(1));
+        case 6: return bake.x;
+        case 7: return bake.y;
         case 8: // Position gradient along X/Y/Z inside the model bounds.
         {
             float3 unit = (P - M.BoundsMin) * M.InvSize;
@@ -121,18 +102,10 @@ float Generate(uint op, float3 P, float3 N, float2 bake, float3 pn, float curren
             float width = lerp(0.5, 0.01, Prm(2));
             return smoothstep(edge - width, edge + width, d);
         }
-        case 10: // image (grunge) mask: texture in Parent
-        {
-            if (M.Parent == NoTexture) return 0;
-            float tw = TexelWorld(M.Pos, CurrentPx, M.Size);
-            float v = SampleImage(M.Parent, (uint)Prm(1), Prm(2), 0.5, CurrentPx, M.Size, P, N, M.BoundsMin, M.InvExtent, tw).r;
-            return ContrastBalance(v, Prm(3), Prm(4));
-        }
         case 11: // thickness bake (white = thick)
         {
             Texture2D<float> thick = ResourceDescriptorHeap[M.ThickMap];
-            float v = thick[CurrentPx];
-            return ContrastBalance(Prm(2) > 0.5 ? 1 - v : v, Prm(0), Prm(1));
+            return thick[CurrentPx];
         }
         case 12: // ID map: one part (index in the alpha of the ID bake)
         {
@@ -144,7 +117,7 @@ float Generate(uint op, float3 P, float3 N, float2 bake, float3 pn, float curren
             if (M.Parent == NoTexture) return 0;
             Texture2D<float2> anchor = ResourceDescriptorHeap[M.Parent];
             float2 a = anchor[CurrentPx];
-            return ContrastBalance(Prm(1) > 0.5 ? a.y : saturate(a.x), Prm(2), Prm(3));
+            return Prm(1) > 0.5 ? a.y : saturate(a.x);
         }
         case 20: // Levels on the mask below.
         {
@@ -163,19 +136,18 @@ float Generate(uint op, float3 P, float3 N, float2 bake, float3 pn, float curren
     }
 }
 
-float BlendMask(float dst, float src, uint mode, float opacity)
+/// Flat plane for generator previews: positions 0..1 facing +Z (root constants: position, normal, size).
+struct PlaneConstants { uint Pos; uint Nrm; uint Size; uint Pad; };
+ConstantBuffer<PlaneConstants> PV : register(b0);
+
+[RootSignature(SP_RS)] [numthreads(8, 8, 1)]
+void CSPreviewPlane(uint3 id : SV_DispatchThreadID)
 {
-    float r;
-    switch (mode)
-    {
-        case 1: r = dst * src; break;
-        case 2: r = dst + src; break;
-        case 3: r = dst - src; break;
-        case 4: r = min(dst, src); break;
-        case 5: r = max(dst, src); break;
-        default: r = src; break;
-    }
-    return saturate(lerp(dst, r, opacity));
+    if (id.x >= PV.Size || id.y >= PV.Size) return;
+    RWTexture2D<float4> pos = ResourceDescriptorHeap[PV.Pos];
+    RWTexture2D<float4> nrm = ResourceDescriptorHeap[PV.Nrm];
+    pos[id.xy] = float4((id.x + 0.5) / PV.Size, 1 - (id.y + 0.5) / PV.Size, 0.37, 1);
+    nrm[id.xy] = float4(0, 0, 1, 0);
 }
 
 [RootSignature(SP_RS)] [numthreads(8, 8, 1)]
@@ -194,13 +166,13 @@ void CSMaskOp(uint3 id : SV_DispatchThreadID)
     Texture2D<float4> posMap = ResourceDescriptorHeap[M.Pos];
     Texture2D<float4> nrmMap = ResourceDescriptorHeap[M.Nrm];
     Texture2D<float2> bakeMap = ResourceDescriptorHeap[M.Bake];
-    float4 p = posMap[id.xy];
     float3 n = normalize(nrmMap[id.xy].xyz + 1e-6);
-    float3 pn = (p.xyz - M.BoundsMin) * M.InvExtent;
     float current = dst[id.xy];
     CurrentPx = id.xy;
-    float v = Generate(M.Op, p.xyz, n, bakeMap[id.xy], pn, current);
-    dst[id.xy] = BlendMask(current, v, M.Blend, M.Opacity);
+    LoadShared();
+    bool usedBreakup;
+    float v = Generate(M.Op, posMap[id.xy].xyz, n, bakeMap[id.xy], current, usedBreakup);
+    dst[id.xy] = BlendMask(current, Finish(v, usedBreakup), M.Blend, M.Opacity);
 }
 
 // ---------- Layers ----------

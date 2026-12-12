@@ -27,16 +27,17 @@ public static class StackSpec
         if (l.Masks.Count > 0)
             o["masks"] = new JsonArray([.. l.Masks.Select(m => (JsonNode)new JsonObject
             {
-                ["type"] = m.Type.TypeId, ["name"] = m.Name, ["visible"] = m.Visible, ["opacity"] = m.Opacity, ["blend"] = m.Blend.ToString(), ["parameters"] = Params(m.Parameters),
+                ["type"] = m.Type.TypeId, ["name"] = m.Name, ["visible"] = m.Visible, ["opacity"] = m.Opacity, ["blend"] = m.Blend.ToString(), ["parameters"] = Params(m.Parameters, MaskTypes.SharedIds),
             })]);
         if (l is GroupLayer g) o["layers"] = new JsonArray([.. g.Layers.Select(c => (JsonNode)FromLayer(c))]);
         return o;
     }
 
-    static JsonObject Params(ParameterBag bag)
+    /// <param name="omitDefaults">Ids that are only written when they differ from the default (keeps mask specs short).</param>
+    static JsonObject Params(ParameterBag bag, IReadOnlySet<string>? omitDefaults = null)
     {
         var o = new JsonObject();
-        foreach (var d in bag.Schema.Parameters)
+        foreach (var d in bag.Schema.Parameters.Where(d => omitDefaults?.Contains(d.Id) != true || !Equals(bag[d.Id], d.Default)))
             o[d.Id] = bag[d.Id] switch
             {
                 ColorRgba c => c.ToSrgbHex(),
@@ -156,6 +157,25 @@ public static class StackSpec
     {
         var entry = ListSmartMaterials().FirstOrDefault(m => m.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
         if (entry.File == null) throw new ParameterException($"Smart material '{name}' not found. Available: {string.Join(", ", ListSmartMaterials().Select(m => m.Name))}.");
-        return (JsonNode.Parse(File.ReadAllText(entry.File))!["layers"] as JsonArray) ?? throw new InvalidDataException($"Smart material '{name}' has no layers.");
+        var layers = (JsonNode.Parse(File.ReadAllText(entry.File))!["layers"] as JsonArray) ?? throw new InvalidDataException($"Smart material '{name}' has no layers.");
+        DropOutdated(layers);
+        return layers;
+    }
+
+    /// <summary>Saved materials outlive mask types and parameters: whatever no longer exists is left out instead of failing.</summary>
+    static void DropOutdated(JsonArray layers)
+    {
+        foreach (var layer in layers.OfType<JsonObject>())
+        {
+            if (layer["layers"] is JsonArray children) DropOutdated(children);
+            if (layer["masks"] is not JsonArray masks) continue;
+            foreach (var mask in masks.OfType<JsonObject>().ToList())
+            {
+                var type = MaskTypes.All.FirstOrDefault(t => t.TypeId == (string?)mask["type"]);
+                if (type == null) { masks.Remove(mask); continue; }
+                if (mask["parameters"] is not JsonObject values) continue;
+                foreach (var id in values.Select(v => v.Key).Where(id => !type.Schema.Contains(id)).ToList()) values.Remove(id);
+            }
+        }
     }
 }

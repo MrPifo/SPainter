@@ -269,6 +269,7 @@ public partial class MainWindow : Window, IShortcutHandler
             var session = EditorSession.FromLoaded(path, loaded, AppServices.Log<EditorSession>()); // the command bus must be created on the UI thread
             AppServices.ReplaceSession(session);
             Vm!.Status = recovery ? "Recovered unsaved work. Save it to keep it." : $"Opened {Path.GetFileName(path)}";
+            if (loaded.Warnings.Count > 0) ToastHost.Show($"Parts of the file could not be read ({loaded.Warnings.Count}). Details in the log.", ToastKind.Error);
         }
         catch (Exception e)
         {

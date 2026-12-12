@@ -181,6 +181,8 @@ public abstract class Layer : Node
     public bool IsAnchor { get; internal set; }
     /// <summary>Mask effects, bottom to top. Empty = fully visible.</summary>
     public List<MaskEffect> Masks { get; } = [];
+    /// <summary>The bottom mask entry when it is a generator: the "mask field" of the layer.</summary>
+    public MaskEffect? Generator => Masks.Count > 0 && Masks[0].Type.Kind == MaskKind.Generator ? Masks[0] : null;
     public abstract string TypeId { get; }
 }
 

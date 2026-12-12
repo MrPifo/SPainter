@@ -205,3 +205,32 @@ public sealed class RemoveMaskCommand(MaskEffect mask) : ICommand
         ctx.Report(new NodeAdded(mask, _layer, _index));
     }
 }
+
+/// <summary>Sets the generator of a layer (bottom mask entry), replacing the old one. Null removes it.</summary>
+public sealed class SetGeneratorCommand(Layer layer, MaskEffect? generator) : ICommand
+{
+    MaskEffect? _old;
+    public string Label => generator == null ? "Remove Generator" : $"Set Generator {generator.Name}";
+
+    public void Execute(CommandContext ctx)
+    {
+        _old = layer.Generator;
+        Swap(ctx, _old, generator);
+    }
+
+    public void Undo(CommandContext ctx) => Swap(ctx, generator, _old);
+
+    void Swap(CommandContext ctx, MaskEffect? from, MaskEffect? to)
+    {
+        if (from != null)
+        {
+            layer.Masks.RemoveAt(0);
+            from.Parent = null;
+            ctx.Report(new NodeRemoved(from, layer, 0));
+        }
+        if (to == null) return;
+        layer.Masks.Insert(0, to);
+        to.Parent = layer;
+        ctx.Report(new NodeAdded(to, layer, 0));
+    }
+}

@@ -17,12 +17,9 @@ public static class DemoStack
         var paint = FillLayer.Create("Paint");
         s.Bus.Execute(new AddLayerCommand(stack, paint));
         Set(s, paint, ("baseColor", "#2E5E8C"), ("metallic", 0f), ("roughness", 0.5f), ("height", 0.35f));
-        var fill = MaskEffect.Create("sp.mask.fill");
-        s.Bus.Execute(new AddMaskCommand(paint, fill));
         var wear = MaskEffect.Create("sp.mask.edgeWear");
         s.Bus.Execute(new AddMaskCommand(paint, wear));
-        s.Bus.Execute(LayerCommands.SetMaskBlend(wear, MaskBlend.Subtract));
-        Set(s, wear, ("amount", 0.55f), ("sharpness", 0.75f));
+        Set(s, wear, ("amount", 0.55f), ("sharpness", 0.75f), ("invert", true));
 
         var dirt = FillLayer.Create("Dirt");
         s.Bus.Execute(new AddLayerCommand(stack, dirt));

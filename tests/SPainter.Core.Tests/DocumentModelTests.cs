@@ -66,7 +66,7 @@ public class DocumentModelTests
         _bus.Execute(new AddMaskCommand(layer, noise));
         _bus.Execute(new SetParameterCommand(noise, "scale", 20f));
         Assert.Equal(20f, noise.Parameters.GetFloat("scale"));
-        Assert.Equal(20f, MaskTypes.Pack(noise.Parameters)[0]);
+        Assert.Equal(20f, MaskTypes.Pack(noise.Type, noise.Parameters)[0]);
         _bus.Execute(new RemoveMaskCommand(noise));
         Assert.Empty(layer.Masks);
         _bus.Undo();
@@ -88,6 +88,37 @@ public class DocumentModelTests
     }
 
     [Fact]
+    public void Generator_SetReplaceAndRemove_KeepsTheSameObjects()
+    {
+        var layer = _project.TextureSets[0].Stack.Layers[0];
+        var invert = MaskEffect.Create("sp.mask.invert");
+        _bus.Execute(new AddMaskCommand(layer, invert));
+        Assert.Null(layer.Generator);
+        var noise = MaskEffect.Create("sp.mask.noise");
+        var tiles = MaskEffect.Create("sp.mask.tiles");
+        _bus.Execute(new SetGeneratorCommand(layer, noise));
+        _bus.Execute(new SetGeneratorCommand(layer, tiles));
+        Assert.Equal([tiles, invert], layer.Masks);
+        _bus.Undo();
+        _bus.Undo();
+        Assert.Equal([invert], layer.Masks);
+        _bus.Redo();
+        _bus.Redo();
+        Assert.Same(tiles, layer.Generator);
+        _bus.Execute(new SetGeneratorCommand(layer, null));
+        Assert.Equal([invert], layer.Masks);
+    }
+
+    [Fact]
+    public void MaskTypes_AreConsistent()
+    {
+        Assert.Equal(MaskTypes.All.Count, MaskTypes.All.Select(t => t.OpCode).Distinct().Count());
+        Assert.Equal(MaskTypes.All.Count, MaskTypes.All.Select(t => t.DisplayName).Distinct().Count());
+        // Breakup sets scale and seed of any procedural generator through the first two slots.
+        Assert.All(MaskTypes.All.Where(t => t.IsProcedural), t => Assert.Equal(["scale", "seed"], t.Schema.Parameters.Take(2).Select(p => p.Id)));
+    }
+
+    [Fact]
     public void UnknownMaskType_HasHelpfulError()
     {
         var e = Assert.Throws<ParameterException>(() => MaskEffect.Create("sp.mask.nope"));
@@ -96,5 +127,5 @@ public class DocumentModelTests
 
     [Fact]
     public void AllMaskTypes_FitTheShaderParameterBlock() =>
-        Assert.All(MaskTypes.All, t => Assert.True(t.Schema.Parameters.Count <= MaskTypes.MaxParams, t.TypeId));
+        Assert.All(MaskTypes.All, t => Assert.True(t.OwnCount <= MaskTypes.MaxParams, t.TypeId));
 }

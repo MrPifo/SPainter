@@ -80,10 +80,17 @@ public sealed class ProjectTools(IAppBridge app) : ToolBase(app)
     public Task<string> Capabilities() => App.OnUi(() => new JsonObject
     {
         ["layerTypes"] = new JsonObject { ["fill"] = new JsonObject { ["parameters"] = SchemaJson(FillLayer.Schema), ["note"] = "use* booleans choose the channels the layer writes" }, ["group"] = "Folder. Children blend through the group's mask and opacity." },
-        ["maskTypes"] = new JsonArray([.. MaskTypes.All.Select(t => (JsonNode)new JsonObject { ["type"] = t.TypeId, ["name"] = t.DisplayName, ["kind"] = t.Kind.ToString(), ["description"] = t.Description, ["parameters"] = SchemaJson(t.Schema) })]),
+        ["maskTypes"] = new JsonArray([.. MaskTypes.All.Where(t => t.Category != MaskCategory.Hidden).Select(t => (JsonNode)new JsonObject
+        {
+            ["type"] = t.TypeId, ["name"] = t.DisplayName, ["category"] = t.Category.ToString(), ["description"] = t.Description,
+            ["parameters"] = SchemaJson(new ParameterSchema([.. t.Schema.Parameters.Where(d => !MaskTypes.SharedIds.Contains(d.Id))])),
+            // Shared settings: listed once below, only the defaults that differ per type here.
+            ["defaults"] = new JsonObject(t.Schema.Parameters.Where(d => d.Id is MaskTypes.Invert or MaskTypes.Contrast or MaskTypes.Breakup && d.Default is not (false or 0f)).Select(d => KeyValuePair.Create(d.Id, (JsonNode?)(d.Default is bool b ? JsonValue.Create(b) : JsonValue.Create((float)d.Default))))),
+        })]),
+        ["sharedMaskParameters"] = SchemaJson(new ParameterSchema([.. MaskTypes.Get("sp.mask.noise").Schema.Parameters.Where(d => MaskTypes.SharedIds.Contains(d.Id))])),
         ["layerBlendModes"] = new JsonArray([.. Enum.GetNames<BlendMode>().Select(n => (JsonNode)n)]),
         ["maskBlendModes"] = new JsonArray([.. Enum.GetNames<MaskBlend>().Select(n => (JsonNode)n)]),
-        ["maskRules"] = "A layer without mask effects is fully visible. With effects the mask starts black; effects apply bottom to top (Replace = lerp by opacity).",
+        ["maskRules"] = "A layer without mask effects is fully visible. The first effect is the generator and defines the mask (its blend is ignored); further effects apply on top (Multiply, Subtract, Max, ...). Every generator has invert, contrast, balance and breakup built in; pattern generators also warp, rotation and stretch. Use those instead of extra Invert or Levels effects.",
         ["exportTemplates"] = new JsonArray([.. ExportTemplates.Load(LibraryPaths.ExportTemplates).Select(t => (JsonNode)new JsonObject { ["id"] = t.Id, ["name"] = t.Name, ["description"] = t.Description })]),
         ["viewModes"] = new JsonArray([.. Enum.GetNames<ViewMode>().Select(n => (JsonNode)n)]),
         ["specFormat"] = "Layer spec: {name, type: fill|group, visible, opacity, blend, parameters:{id:value}, masks:[{type, blend, opacity, parameters}], layers:[...]}. Colors as sRGB hex.",
@@ -123,7 +130,7 @@ public sealed class ProjectTools(IAppBridge app) : ToolBase(app)
         if (!File.Exists(path)) throw new McpException($"File not found: {path}");
         var loaded = await Task.Run(() => EditorSession.Read(path, App.MeshCacheDir));
         // The session (and its command bus) must be created on the UI thread.
-        return await App.OnUi(() => { App.ReplaceSession(EditorSession.FromLoaded(path, loaded)); return $"Opened {path}"; });
+        return await App.OnUi(() => { App.ReplaceSession(EditorSession.FromLoaded(path, loaded)); return loaded.Warnings.Count == 0 ? $"Opened {path}" : $"Opened {path}. Warnings: {string.Join(" ", loaded.Warnings)}"; });
     }
 
     [McpServerTool(Name = "project_save"), Description("Saves the project. Without a path it saves to the current file.")]

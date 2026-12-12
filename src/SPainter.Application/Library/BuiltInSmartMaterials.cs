@@ -15,7 +15,7 @@ public static class BuiltInSmartMaterials
         new("Worn Painted Metal", "Steel under blue paint, worn on edges, dirt in cavities.", """
         [ {"name":"Steel","type":"fill","parameters":{"baseColor":"#8C8C8C","metallic":1,"roughness":0.32}},
           {"name":"Paint","type":"fill","parameters":{"baseColor":"#2E5E8C","metallic":0,"roughness":0.5,"height":0.3},
-           "masks":[{"type":"sp.mask.fill"},{"type":"sp.mask.edgeWear","blend":"Subtract","parameters":{"amount":0.55,"sharpness":0.75}}]},
+           "masks":[{"type":"sp.mask.edgeWear","parameters":{"amount":0.55,"sharpness":0.75,"invert":true}}]},
           {"name":"Dirt","type":"fill","parameters":{"baseColor":"#3A2E24","metallic":0,"roughness":0.9,"useHeight":false},"masks":[{"type":"sp.mask.dirt"}]} ]
         """),
         new("Rusty Iron", "Dark iron with rust patches from noise and cavities.", """
@@ -38,7 +38,7 @@ public static class BuiltInSmartMaterials
         new("Scratched Plastic", "Glossy orange plastic with light scratches on edges.", """
         [ {"name":"Plastic","type":"fill","parameters":{"baseColor":"#D8621E","metallic":0,"roughness":0.3}},
           {"name":"Scuffs","type":"fill","parameters":{"baseColor":"#F0B080","roughness":0.6,"useMetallic":false,"useHeight":false},
-           "masks":[{"type":"sp.mask.edgeWear","parameters":{"amount":0.4,"sharpness":0.9,"noiseAmount":0.8}}]} ]
+           "masks":[{"type":"sp.mask.edgeWear","parameters":{"amount":0.4,"sharpness":0.9,"breakupAmount":0.8}}]} ]
         """),
         new("Concrete", "Gray concrete with height noise and dark cavities.", """
         [ {"name":"Concrete","type":"fill","parameters":{"baseColor":"#8E8B85","metallic":0,"roughness":0.9}},

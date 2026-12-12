@@ -70,9 +70,9 @@ public static class ProjectFile
     }
 
     /// <summary>Loads the document and the mesh. <paramref name="meshCache"/> receives the embedded mesh when the original is missing.</summary>
-    public static Project Load(string path, string meshCache) => LoadWithPaint(path, meshCache).Project;
+    public static Project Load(string path, string meshCache, ICollection<string>? warnings = null) => LoadWithPaint(path, meshCache, warnings).Project;
 
-    public static (Project Project, List<PaintData> Paint) LoadWithPaint(string path, string meshCache)
+    public static (Project Project, List<PaintData> Paint) LoadWithPaint(string path, string meshCache, ICollection<string>? warnings = null)
     {
         var paint = new List<PaintData>();
         string json;
@@ -98,7 +98,7 @@ public static class ProjectFile
             }
         }
         SqliteConnection.ClearAllPools();
-        var project = DocumentJson.Read(json);
+        var project = DocumentJson.Read(json, warnings);
         RestoreTextures(project, path, Path.Combine(meshCache, "textures"));
         if (mesh is { } m)
         {
@@ -274,7 +274,7 @@ public static class DocumentJson
         return o;
     }
 
-    public static Project Read(string json)
+    public static Project Read(string json, ICollection<string>? warnings = null)
     {
         var root = JsonNode.Parse(json)!.AsObject();
         var p = new Project { Name = (string?)root["name"] ?? "Untitled", ExportFolder = (string?)root["exportFolder"] ?? "", ExportTemplateId = (string?)root["exportTemplate"] ?? "unity-urp-lit" };
@@ -295,14 +295,14 @@ public static class DocumentJson
         foreach (var s in root["textureSets"]!.AsArray())
         {
             var set = new TextureSet { Name = (string)s!["name"]!, Resolution = (int)s["resolution"]!, IsOrphaned = (bool)s["orphaned"]!, Parent = p };
-            ReadLayers(s["layers"]!.AsArray(), set.Stack, set.Stack);
+            ReadLayers(s["layers"]!.AsArray(), set.Stack, set.Stack, warnings ?? []);
             p.TextureSets.Add(set);
         }
         if (!p.ActiveSets.Any()) throw new InvalidDataException("The project has no texture set.");
         return p;
     }
 
-    static void ReadLayers(JsonArray arr, ILayerContainer container, Node parent)
+    static void ReadLayers(JsonArray arr, ILayerContainer container, Node parent, ICollection<string> warnings)
     {
         foreach (var n in arr)
         {
@@ -320,26 +320,35 @@ public static class DocumentJson
             layer.Visible = (bool)n["visible"]!;
             layer.IsAnchor = (bool?)n["anchor"] ?? false;
             layer.Opacity = (float)n["opacity"]!;
-            layer.Blend = Enum.Parse<BlendMode>((string)n["blend"]!);
-            if (layer is IParameterOwner owner) ReadParams(n["parameters"]?.AsObject(), owner.Parameters);
+            layer.Blend = ReadEnum(n["blend"], layer.Blend, $"Layer '{layer.Name}'", warnings);
+            if (layer is IParameterOwner owner) ReadParams(n["parameters"]?.AsObject(), owner.Parameters, $"Layer '{layer.Name}'", warnings);
             foreach (var m in n["masks"]!.AsArray())
             {
-                var mask = MaskEffect.Create((string)m!["type"]!);
+                var maskType = (string)m!["type"]!;
+                if (!MaskTypes.All.Any(t => t.TypeId == maskType)) { warnings.Add($"Layer '{layer.Name}': unknown mask effect '{maskType}' was skipped."); continue; }
+                var mask = MaskEffect.Create(maskType);
                 if (Guid.TryParse((string?)m["id"], out var mid)) mask.Id = new EntityId(mid);
                 mask.Name = (string)m["name"]!;
                 mask.Visible = (bool)m["visible"]!;
                 mask.Opacity = (float)m["opacity"]!;
-                mask.Blend = Enum.Parse<MaskBlend>((string)m["blend"]!);
+                mask.Blend = ReadEnum(m["blend"], mask.Blend, $"Mask '{mask.Name}'", warnings);
                 mask.Parent = layer;
-                ReadParams(m["parameters"]?.AsObject(), mask.Parameters);
+                ReadParams(m["parameters"]?.AsObject(), mask.Parameters, $"Mask '{mask.Name}'", warnings);
                 layer.Masks.Add(mask);
             }
-            if (layer is GroupLayer g) ReadLayers(n["layers"]!.AsArray(), g, g);
+            if (layer is GroupLayer g) ReadLayers(n["layers"]!.AsArray(), g, g, warnings);
             container.Layers.Add(layer);
         }
     }
 
-    static void ReadParams(JsonObject? o, ParameterBag bag)
+    static T ReadEnum<T>(JsonNode? node, T fallback, string owner, ICollection<string> warnings) where T : struct, Enum
+    {
+        if (Enum.TryParse<T>((string?)node, out var value) && Enum.IsDefined(value)) return value;
+        warnings.Add($"{owner}: unknown value '{node}' was replaced by {fallback}.");
+        return fallback;
+    }
+
+    static void ReadParams(JsonObject? o, ParameterBag bag, string owner, ICollection<string> warnings)
     {
         if (o == null) return;
         foreach (var d in bag.Schema.Parameters)
@@ -354,7 +363,9 @@ public static class DocumentJson
                 ParameterType.Enum or ParameterType.Texture => (string)v!,
                 _ => null,
             };
-            if (value != null) bag.Set(d.Id, value);
+            if (value == null) continue;
+            try { bag.Set(d.Id, value); }
+            catch (ParameterException e) { warnings.Add($"{owner}: {e.Message}"); }
         }
     }
 }

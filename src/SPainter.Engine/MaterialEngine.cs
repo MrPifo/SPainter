@@ -210,9 +210,9 @@ public sealed unsafe partial class MaterialEngine : IDisposable
     {
         var bakeVs = _shaders.Get("bake.hlsl", "VSRaster", DxcShaderStage.Vertex);
         var bakePs = _shaders.Get("bake.hlsl", "PSRaster", DxcShaderStage.Pixel);
-        var cs = new[] { ("bake.hlsl", "CSDilate"), ("bake.hlsl", "CSRayBake"), ("composite.hlsl", "CSClear"), ("composite.hlsl", "CSMaskOp"), ("composite.hlsl", "CSLayerFill"), ("composite.hlsl", "CSFinalize"), ("bake.hlsl", "CSCurvatureGain"), ("export.hlsl", "CSJfaInit"), ("export.hlsl", "CSJfaStep"), ("export.hlsl", "CSPack"), ("composite.hlsl", "CSLayerPaint"), ("paint.hlsl", "CSPick"), ("paint.hlsl", "CSDabs"), ("paint.hlsl", "CSFill"), ("paint.hlsl", "CSResample"), ("paint.hlsl", "CSClearPaint"), ("bake_high.hlsl", "CSBakeHigh"), ("composite.hlsl", "CSAnchor"), ("ground.hlsl", "CSGroundShadow"), ("mips.hlsl", "CSCoverage"), ("mips.hlsl", "CSMipDown"), ("bake.hlsl", "CSDenoise2"), ("bake.hlsl", "CSDenoise1") }
+        var cs = new[] { ("bake.hlsl", "CSDilate"), ("bake.hlsl", "CSRayBake"), ("composite.hlsl", "CSClear"), ("composite.hlsl", "CSMaskOp"), ("composite.hlsl", "CSPreviewPlane"), ("composite.hlsl", "CSLayerFill"), ("composite.hlsl", "CSFinalize"), ("bake.hlsl", "CSCurvatureGain"), ("export.hlsl", "CSJfaInit"), ("export.hlsl", "CSJfaStep"), ("export.hlsl", "CSPack"), ("composite.hlsl", "CSLayerPaint"), ("paint.hlsl", "CSPick"), ("paint.hlsl", "CSDabs"), ("paint.hlsl", "CSFill"), ("paint.hlsl", "CSResample"), ("paint.hlsl", "CSClearPaint"), ("bake_high.hlsl", "CSBakeHigh"), ("composite.hlsl", "CSAnchor"), ("ground.hlsl", "CSGroundShadow"), ("mips.hlsl", "CSCoverage"), ("mips.hlsl", "CSMipDown"), ("bake.hlsl", "CSDenoise2"), ("bake.hlsl", "CSDenoise1") }
             .Select(e => _shaders.Get(e.Item1, e.Item2, DxcShaderStage.Compute)).ToArray();
-        var stamp = bakeVs.Version + bakePs.Version + cs.Sum(c => c.Version);
+        var stamp = bakeVs.Version + bakePs.Version + cs.Sum(c => c.Version) + MaskShaderReloads();
         if (stamp == _stamp) return;
         _gpu.Queue.Flush();
         foreach (var p in AllPipelines) p?.Dispose();
@@ -220,8 +220,8 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         _rs = _gpu.Device.CreateRootSignature(0, bakeVs.Bytecode.AsSpan());
         _raster = RasterPso(bakeVs.Bytecode, bakePs.Bytecode);
         ID3D12PipelineState C(ShaderProgram p) => _gpu.Device.CreateComputePipelineState<ID3D12PipelineState>(new ComputePipelineStateDescription { RootSignature = _rs, ComputeShader = p.Bytecode });
-        _dilate = C(cs[0]); _ray = C(cs[1]); _clear = C(cs[2]); _mask = C(cs[3]); _layer = C(cs[4]); _final = C(cs[5]); _gain = C(cs[6]); _jfaInit = C(cs[7]); _jfaStep = C(cs[8]); _pack = C(cs[9]);
-        _paintLayer = C(cs[10]); _pick = C(cs[11]); _dabs = C(cs[12]); _fill = C(cs[13]); _resample = C(cs[14]); _clearPaint = C(cs[15]); _bakeHigh = C(cs[16]); _anchor = C(cs[17]); _ground = C(cs[18]); _coverage = C(cs[19]); _mipDown = C(cs[20]); _denoise2 = C(cs[21]); _denoise1 = C(cs[22]); _groundInfo = null;
+        _dilate = C(cs[0]); _ray = C(cs[1]); _clear = C(cs[2]); _mask = C(cs[3]); _previewPlane = C(cs[4]); _layer = C(cs[5]); _final = C(cs[6]); _gain = C(cs[7]); _jfaInit = C(cs[8]); _jfaStep = C(cs[9]); _pack = C(cs[10]);
+        _paintLayer = C(cs[11]); _pick = C(cs[12]); _dabs = C(cs[13]); _fill = C(cs[14]); _resample = C(cs[15]); _clearPaint = C(cs[16]); _bakeHigh = C(cs[17]); _anchor = C(cs[18]); _ground = C(cs[19]); _coverage = C(cs[20]); _mipDown = C(cs[21]); _denoise2 = C(cs[22]); _denoise1 = C(cs[23]); _groundInfo = null;
         _stamp = stamp;
     }
 
@@ -244,7 +244,7 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         return sb.ToString();
     }
 
-    ID3D12PipelineState?[] AllPipelines => [_raster, _dilate, _ray, _clear, _mask, _layer, _final, _gain, _jfaInit, _jfaStep, _pack, _paintLayer, _pick, _dabs, _fill, _resample, _clearPaint, _bakeHigh, _anchor, _ground, _coverage, _mipDown, _denoise2, _denoise1];
+    ID3D12PipelineState?[] AllPipelines => [_raster, _dilate, _ray, _clear, _mask, _previewPlane, _layer, _final, _gain, _jfaInit, _jfaStep, _pack, _paintLayer, _pick, _dabs, _fill, _resample, _clearPaint, _bakeHigh, _anchor, _ground, _coverage, _mipDown, _denoise2, _denoise1];
 
     ID3D12PipelineState RasterPso(byte[] vs, byte[] ps)
     {
@@ -494,7 +494,7 @@ public sealed unsafe partial class MaterialEngine : IDisposable
     GpuTexture[] Masks(int size)
     {
         if (_maskPool.TryGetValue(size, out var pool)) return pool;
-        pool = Enumerable.Range(0, MaxDepth + 1).Select(i => new GpuTexture(_gpu, Format.R16_Float, size, $"Mask {i} @{size}")).ToArray();
+        pool = Enumerable.Range(0, MaxDepth + 2).Select(i => new GpuTexture(_gpu, Format.R16_Float, size, $"Mask {i} @{size}")).ToArray();
         return _maskPool[size] = pool;
     }
 
@@ -503,9 +503,11 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         public readonly ID3D12GraphicsCommandList4 List = list;
         public readonly SetMaps Maps = maps;
         public readonly GpuTexture[] Pool = e.Masks(maps.Size);
-        public readonly float InvExtent = 1f / Math.Max(bsize.Length(), 1e-4f);
-        public readonly Vector3 BMin = bmin, InvSize = new(1f / Math.Max(bsize.X, 1e-4f), 1f / Math.Max(bsize.Y, 1e-4f), 1f / Math.Max(bsize.Z, 1e-4f));
+        public float InvExtent => Space.InvExtent;
+        public Vector3 BMin => Space.BMin;
         public int Layers, MaskOps;
+        public readonly MaskSpace Space = new(maps.Position.Srv, maps.Normal.Srv, maps.Bake.Srv, maps.Thickness.Srv, maps.IdMap.Srv, maps.Size, bmin,
+            1f / Math.Max(bsize.Length(), 1e-4f), new(1f / Math.Max(bsize.X, 1e-4f), 1f / Math.Max(bsize.Y, 1e-4f), 1f / Math.Max(bsize.Z, 1e-4f)));
         /// <summary>Anchor snapshots so far, oldest first.</summary>
         public readonly List<GpuTexture> Anchors = [];
         public required TextureSet Set;
@@ -524,6 +526,7 @@ public sealed unsafe partial class MaterialEngine : IDisposable
             list.SetPipelineState(_clear);
             Dispatch(list, maps.Size, maps.Color.Uav, maps.Material.Uav, maps.Height.Uav, maps.Emission.Uav, (uint)maps.Size, maps.NormalDetail.Uav, 0, 0);
             _fillSlot = 0;
+            _sharedSlot = 0;
             list.ResourceBarrierUnorderedAccessView(null!);
             Stack(pass, set.Stack, null, 0);
             maps.Height.ToSrv(list); maps.NormalDetail.ToSrv(list); maps.FinalNormal.ToUav(list);
@@ -622,7 +625,7 @@ public sealed unsafe partial class MaterialEngine : IDisposable
                     {
                         groupMask = p.Pool[depth + 1];
                         BuildMask(p, g, groupMask, parent);
-                        if (g.Opacity < 1) MaskOp(p, groupMask, 31, MaskBlend.Replace, 1, [g.Opacity], NoTexture);
+                        if (g.Opacity < 1) MaskOp(p.List, p.Space, groupMask, 31, NoTexture, g.Opacity);
                         groupMask.ToSrv(p.List);
                     }
                     Stack(p, g, groupMask, depth + 1);
@@ -652,41 +655,27 @@ public sealed unsafe partial class MaterialEngine : IDisposable
     {
         var effects = layer.Masks.Where(m => m.Visible).ToList();
         dst.ToUav(p.List);
-        MaskOp(p, dst, 0, MaskBlend.Replace, 1, [effects.Count == 0 ? 1f : 0f], NoTexture);
-        foreach (var m in effects)
+        InitMask(p.List, p.Space, dst, effects.Count == 0 ? 1f : 0f);
+        for (var i = 0; i < effects.Count; i++)
         {
+            var m = effects[i];
             // A paint mask reads its own texture (none yet = black).
             var tex = m.Type.TypeId == "sp.mask.paint" && _paint.TryGetValue(m.Id, out var pt) ? pt.Textures[0] : null;
             tex?.ToSrv(p.List);
             var srv = m.Type.TypeId switch
             {
-                "sp.mask.texture" => ImageSrv(m.Parameters.Get<string>("image")),
                 "sp.mask.anchor" => AnchorSrv(p, m.Parameters.Get<int>("anchor")),
+                "sp.mask.texture" => ImageSrv(m.Parameters.Get<string>("image")),
                 _ => tex?.Srv ?? NoTexture,
             };
-            MaskOp(p, dst, m.Type.OpCode, m.Blend, m.Opacity, MaskTypes.Pack(m.Parameters), srv);
+            // The first effect is the generator of the layer: it defines the mask, whatever its blend mode says.
+            EffectOp(p.List, p.Space, dst, p.Pool[^1], m.Type, m.Parameters, i == 0 ? MaskBlend.Replace : m.Blend, m.Opacity, srv);
+            p.MaskOps++;
         }
-        if (parent != null) { parent.ToSrv(p.List); MaskOp(p, dst, 30, MaskBlend.Replace, 1, [], parent.Srv); }
+        if (parent != null) { parent.ToSrv(p.List); MaskOp(p.List, p.Space, dst, 30, parent.Srv); }
     }
 
     static uint AnchorSrv(Pass p, int index) => index < p.Anchors.Count ? p.Anchors[p.Anchors.Count - 1 - index].Srv : NoTexture;
-
-    void MaskOp(Pass p, GpuTexture dst, uint op, MaskBlend blend, float opacity, float[] prm, uint parentSrv)
-    {
-        var k = stackalloc uint[32];
-        var f = (float*)k;
-        k[28] = p.Maps.Thickness.Srv; k[29] = p.Maps.IdMap.Srv;
-        k[0] = p.Maps.Position.Srv; k[1] = p.Maps.Normal.Srv; k[2] = p.Maps.Bake.Srv; k[3] = dst.Uav;
-        k[4] = (uint)p.Maps.Size; k[5] = op; k[6] = (uint)blend; f[7] = opacity;
-        f[8] = p.BMin.X; f[9] = p.BMin.Y; f[10] = p.BMin.Z; f[11] = p.InvExtent;
-        for (var i = 0; i < 12; i++) f[12 + i] = i < prm.Length ? prm[i] : 0;
-        k[24] = parentSrv; f[25] = p.InvSize.X; f[26] = p.InvSize.Y; f[27] = p.InvSize.Z;
-        p.List.SetPipelineState(_mask);
-        p.List.SetComputeRoot32BitConstants(0, 32, k, 0);
-        p.List.Dispatch((uint)(p.Maps.Size + 7) / 8, (uint)(p.Maps.Size + 7) / 8, 1);
-        p.List.ResourceBarrierUnorderedAccessView(dst.Resource);
-        p.MaskOps++;
-    }
 
     void FillOp(Pass p, FillLayer l, GpuTexture? mask, float opacity, BlendMode blend)
     {
@@ -754,6 +743,7 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         foreach (var m in _sets.Values) m.Dispose();
         foreach (var pool in _maskPool.Values) foreach (var t in pool) t.Dispose();
         foreach (var t in _anchors.Values) t.Dispose();
+        DisposeMasks();
         _groundTex?.Dispose();
         _scene?.Dispose(); _model?.Dispose();
         foreach (var p in AllPipelines) p?.Dispose();

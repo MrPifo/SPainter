@@ -72,8 +72,9 @@ public sealed class EditorSession : IDisposable
     /// <summary>Reads the file. Safe on any thread: no session, no command bus yet.</summary>
     public static LoadedProject Read(string path, string meshCache)
     {
-        var (project, paint) = ProjectFile.LoadWithPaint(path, meshCache);
-        return new LoadedProject(project, paint.ToDictionary(p => p.Target), ProjectFile.LoadBakes(path));
+        var warnings = new List<string>();
+        var (project, paint) = ProjectFile.LoadWithPaint(path, meshCache, warnings);
+        return new LoadedProject(project, paint.ToDictionary(p => p.Target), ProjectFile.LoadBakes(path)) { Warnings = warnings };
     }
 
     /// <summary>Creates the session for a project read with <see cref="Read"/>. On the UI thread.</summary>
@@ -81,6 +82,7 @@ public sealed class EditorSession : IDisposable
     {
         var session = new EditorSession(loaded.Project, log) { FilePath = path, LoadedPaint = loaded.Paint };
         foreach (var b in loaded.Bakes) session._loadedBake[b.Set] = b;
+        foreach (var w in loaded.Warnings) session._log.LogWarning("Loading {Path}: {Warning}", path, w);
         return session;
     }
 
@@ -233,4 +235,8 @@ sealed class MeshWatcher : IDisposable
 }
 
 /// <summary>A project read from disk, not yet in a session.</summary>
-public sealed record LoadedProject(Project Project, IReadOnlyDictionary<Guid, PaintData> Paint, IReadOnlyList<BakeData> Bakes);
+public sealed record LoadedProject(Project Project, IReadOnlyDictionary<Guid, PaintData> Paint, IReadOnlyList<BakeData> Bakes)
+{
+    /// <summary>Parts of the file that could not be read and were skipped.</summary>
+    public IReadOnlyList<string> Warnings { get; init; } = [];
+}
