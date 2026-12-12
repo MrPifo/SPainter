@@ -47,7 +47,9 @@ Core  ← IO / Gpu ← Engine / Rendering ← Application ← App (+ Mcp, Export
 7. **Shortcuts:** Befehle in `App/Services/Shortcuts.cs`, Standard-Tasten in `config/shortcuts.toml`; Ausführer implementieren `IShortcutHandler`, geändert wird in Settings > Shortcuts.
 8. **Konfiguration** steht in `config/*.toml` (Farben, Größen, Verhalten, technische Grenzen), gelesen über `Core/Config/AppConfig`. Keine neuen festen Werte dieser Art im Code; Regeln in `docs/ui-standard.md`. Nutzer-Einstellungen gewinnen darüber.
 
-9. **Fester Fensteraufbau** (kein Docking): links Texture-Set, Layers und Library; Mitte Werkzeugleiste über 3D- und UV-Ansicht; rechts „Layer | Brush“; unten Statusleiste (History, Log). Nur Spaltenbreiten sind ziehbar (state.json). Stil matt: kräftige Farbe nur an Primärbutton, aktivem Werkzeug und Auswahlstreifen.
+9. **Masken:** Der unterste Masken-Eintrag ist der Generator (`Layer.Generator`, Maskenfeld), sein Blend-Modus zählt nicht. Typen stehen in `Core/Document/MaskTypes.cs`: eigene Parameter (max. 12, Root-Konstanten) plus gemeinsamer Block (Invert, Contrast, Breakup, Warp, ...; Parameter-Puffer). Positions-Generatoren liegen je Kategorie in `shaders/mask_*.hlsli` (Pipeline entsteht erst bei Bedarf), Mesh-Typen und Filter in `composite.hlsl`. Ausgewählt wird im `MaskPickerPanel` mit Vorschau (`Services/MaskPreviews`). Instanzen gehen auch für Gruppen und über Texture Sets.
+
+10. **Fester Fensteraufbau** (kein Docking): links Texture-Set, Layers und Library; Mitte Werkzeugleiste über 3D- und UV-Ansicht; rechts „Layer | Brush“; unten Statusleiste (History, Log). Nur Spaltenbreiten sind ziehbar (state.json). Stil matt: kräftige Farbe nur an Primärbutton, aktivem Werkzeug und Auswahlstreifen.
 
 ## Ordnerüberblick
 
@@ -107,4 +109,4 @@ Die user-weite `C:\Users\Lion\.claude\CLAUDE.md` gilt immer zusätzlich. Relevan
 
 ---
 
-*Letztes Update: 2026-12-12 – Fester matter Fensteraufbau, Akzent Tannengrün.*
+*Letztes Update: 2026-12-13 – Neue Masken-Generatoren mit Auswahl-Popup, Gruppen-Instanzen, Aufräum-Werkzeug.*

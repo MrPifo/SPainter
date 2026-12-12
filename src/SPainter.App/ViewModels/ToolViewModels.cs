@@ -150,9 +150,21 @@ public sealed partial class LayersToolViewModel : ObservableObject
     [RelayCommand]
     void AddInstance()
     {
-        if (Selected?.Layer is not { } source || source is not (FillLayer or PaintLayer)) { _session.ReportStatus("Select a fill or paint layer to make an instance of it."); return; }
+        if (Selected?.Layer is not { } source || !Instances.CanBeSource(source)) { _session.ReportStatus("Select a fill layer, paint layer or group to make an instance of it."); return; }
         var (c, i) = InsertPoint();
+        if (Instances.WouldRecurse(_session.Project, source, c)) { _session.ReportStatus("A group cannot contain an instance of itself."); return; }
         _session.Bus.Execute(new AddLayerCommand(c, InstanceLayer.Create(source), i));
+    }
+
+    /// <summary>Texture sets an instance of the selected layer can be put into.</summary>
+    public IReadOnlyList<TextureSet> OtherSets => _session.Project.ActiveSets.Where(t => t != _session.ActiveTextureSet).ToList();
+
+    public void InstanceInto(TextureSet set)
+    {
+        if (Selected?.Layer is not { } source || !Instances.CanBeSource(source)) return;
+        _session.Bus.Execute(new AddLayerCommand(set.Stack, InstanceLayer.Create(source), set.Stack.Layers.Count));
+        var note = Instances.HasPainting(_session.Project, source) ? " Hand painting does not fit other UVs." : "";
+        _session.ReportStatus($"Added an instance of {source.Name} to {set.Name}.{note}");
     }
 
     [RelayCommand]
@@ -291,7 +303,8 @@ public sealed partial class PropertiesToolViewModel : ObservableObject
         if (layer is InstanceLayer instance)
         {
             var src = s.Project.Descendants().OfType<Layer>().FirstOrDefault(l => l.Id == instance.SourceId);
-            Rows.Add(ChoiceViewModel.ForEnum(s, "Blend", "How the layer combines with the layers below.", () => instance.Blend, b => LayerCommands.SetBlend(instance, b)));
+            // A group instance has no blend mode of its own: the children blend through it, like a group.
+            if (src is not GroupLayer) Rows.Add(ChoiceViewModel.ForEnum(s, "Blend", "How the layer combines with the layers below.", () => instance.Blend, b => LayerCommands.SetBlend(instance, b)));
             Rows.Add(new SectionViewModel(src == null ? "Source missing" : $"Instance of {src.Name}"));
         }
         if (layer is PaintLayer paintLayer)

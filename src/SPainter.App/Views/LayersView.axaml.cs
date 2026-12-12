@@ -59,7 +59,7 @@ public partial class LayersView : UserControl
         if (Vm is not { } vm) yield break;
         yield return Item("Fill Layer", () => vm.AddFillCommand.Execute(null));
         yield return Item("Paint Layer", () => vm.AddPaintCommand.Execute(null));
-        yield return Item("Instance of Selected", () => vm.AddInstanceCommand.Execute(null), vm.Selected?.Layer is FillLayer or PaintLayer);
+        yield return Item("Instance of Selected", () => vm.AddInstanceCommand.Execute(null), vm.Selected?.Layer is { } source && Instances.CanBeSource(source));
         yield return Item("Group", () => vm.AddGroupCommand.Execute(null));
         yield return new Separator();
         yield return Item("Mask...", () => Pick(MaskPickerMode.Generator, vm.SetGenerator), vm.Selected != null);
@@ -81,6 +81,12 @@ public partial class LayersView : UserControl
         if (row.Mask is { Type.TypeId: "sp.mask.paint" }) yield return Item("Paint Into Mask", vm.PaintIntoMask);
         yield return Item(row.Visible ? "Hide" : "Show", () => row.Visible = !row.Visible);
         if (row.CanCollapse) yield return Item(row.IsCollapsed ? "Expand" : "Collapse", () => row.ToggleCommand.Execute(null));
+        if (row.Mask == null && Instances.CanBeSource(row.Layer) && vm.OtherSets is { Count: > 0 } sets)
+        {
+            var into = new MenuItem { Header = "Instance In Set" };
+            foreach (var set in sets) into.Items.Add(Item(set.Name, () => vm.InstanceInto(set)));
+            yield return into;
+        }
         yield return new Separator();
         yield return Item("Delete", () => vm.RemoveCommand.Execute(null));
     }

@@ -189,15 +189,18 @@ public sealed unsafe partial class MaterialEngine : IDisposable
     long Signature(TextureSet set)
     {
         long sig = set.Version * 31 + set.Stack.Version;
+        var expanded = new HashSet<Layer>();
+        void Add(Layer l)
+        {
+            sig = sig * 17 + l.Version + l.Masks.Count + (l.IsAnchor ? 3 : 0);
+            foreach (var m in l.Masks) sig = sig * 13 + m.Version;
+            // The whole source tree counts: a change anywhere in it changes what the instance shows.
+            if (l is InstanceLayer inst && FindLayer(set, inst.SourceId) is { } src && expanded.Add(src)) { Add(src); expanded.Remove(src); }
+            if (l is GroupLayer g) Walk(g);
+        }
         void Walk(ILayerContainer c)
         {
-            foreach (var l in c.Layers)
-            {
-                sig = sig * 17 + l.Version + l.Masks.Count + (l.IsAnchor ? 3 : 0);
-                if (l is InstanceLayer inst && FindLayer(inst.SourceId) is { } src) sig = sig * 19 + src.Version;
-                foreach (var m in l.Masks) sig = sig * 13 + m.Version;
-                if (l is GroupLayer g) Walk(g);
-            }
+            foreach (var l in c.Layers) Add(l);
             sig = sig * 7 + c.Layers.Count;
         }
         Walk(set.Stack);
@@ -510,6 +513,8 @@ public sealed unsafe partial class MaterialEngine : IDisposable
             1f / Math.Max(bsize.Length(), 1e-4f), new(1f / Math.Max(bsize.X, 1e-4f), 1f / Math.Max(bsize.Y, 1e-4f), 1f / Math.Max(bsize.Z, 1e-4f)));
         /// <summary>Anchor snapshots so far, oldest first.</summary>
         public readonly List<GpuTexture> Anchors = [];
+        /// <summary>Groups being drawn right now.</summary>
+        public readonly HashSet<GroupLayer> Expanding = [];
         public required TextureSet Set;
     }
 
@@ -596,57 +601,43 @@ public sealed unsafe partial class MaterialEngine : IDisposable
 
     readonly Dictionary<(int, int), GpuTexture> _anchors = [];
 
-    /// <summary>A layer anywhere in the known texture sets (instance sources).</summary>
-    Layer? FindLayer(EntityId id)
-    {
-        Layer? Walk(ILayerContainer c)
-        {
-            foreach (var l in c.Layers)
-            {
-                if (l.Id == id) return l;
-                if (l is GroupLayer g && Walk(g) is { } hit) return hit;
-            }
-            return null;
-        }
-        foreach (var set in _sets.Keys) if (Walk(set.Stack) is { } found) return found;
-        return null;
-    }
+    /// <summary>A layer anywhere in the project (instance sources).</summary>
+    static Layer? FindLayer(TextureSet context, EntityId id) => context.Parent is Project project ? Instances.Find(project, id) : null;
 
     void StackLayer(Pass p, Layer layer, GpuTexture? parent, int depth)
     {
+        // Instances draw their source's content with their own mask, opacity and blend.
+        var content = layer is InstanceLayer inst ? FindLayer(p.Set, inst.SourceId) : layer;
+        switch (content)
         {
-            switch (layer)
+            // p.Expanding stops an instance that ends up inside its own source.
+            case GroupLayer g when depth < MaxDepth - 1 && p.Expanding.Add(g):
             {
-                case GroupLayer g when depth < MaxDepth - 1:
+                // Group mask = own effects x opacity x parent, then children blend through it (pass-through).
+                var groupMask = parent;
+                if (layer.Masks.Any(m => m.Visible) || layer.Opacity < 1)
                 {
-                    // Group mask = own effects x opacity x parent, then children blend through it (pass-through).
-                    GpuTexture? groupMask = parent;
-                    if (g.Masks.Any(m => m.Visible) || g.Opacity < 1)
-                    {
-                        groupMask = p.Pool[depth + 1];
-                        BuildMask(p, g, groupMask, parent);
-                        if (g.Opacity < 1) MaskOp(p.List, p.Space, groupMask, 31, NoTexture, g.Opacity);
-                        groupMask.ToSrv(p.List);
-                    }
-                    Stack(p, g, groupMask, depth + 1);
-                    break;
+                    groupMask = p.Pool[depth + 1];
+                    BuildMask(p, layer, groupMask, parent);
+                    if (layer.Opacity < 1) MaskOp(p.List, p.Space, groupMask, 31, NoTexture, layer.Opacity);
+                    groupMask.ToSrv(p.List);
                 }
-                case FillLayer or PaintLayer or InstanceLayer:
+                Stack(p, g, groupMask, depth + 1);
+                p.Expanding.Remove(g);
+                break;
+            }
+            case FillLayer or PaintLayer:
+            {
+                var mask = parent;
+                if (layer.Masks.Any(m => m.Visible))
                 {
-                    // Instances draw their source's content with their own mask, opacity and blend.
-                    var content = layer is InstanceLayer inst ? FindLayer(inst.SourceId) : layer;
-                    if (content is not (FillLayer or PaintLayer)) break;
-                    var mask = parent;
-                    if (layer.Masks.Any(m => m.Visible))
-                    {
-                        mask = p.Pool[0];
-                        BuildMask(p, layer, mask, parent);
-                        mask.ToSrv(p.List);
-                    }
-                    if (content is FillLayer fill) FillOp(p, fill, mask, layer.Opacity, layer.Blend);
-                    else PaintOp(p, (PaintLayer)content, mask, layer.Opacity, layer.Blend);
-                    break;
+                    mask = p.Pool[0];
+                    BuildMask(p, layer, mask, parent);
+                    mask.ToSrv(p.List);
                 }
+                if (content is FillLayer fill) FillOp(p, fill, mask, layer.Opacity, layer.Blend);
+                else PaintOp(p, (PaintLayer)content, mask, layer.Opacity, layer.Blend);
+                break;
             }
         }
     }
@@ -660,7 +651,7 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         {
             var m = effects[i];
             // A paint mask reads its own texture (none yet = black).
-            var tex = m.Type.TypeId == "sp.mask.paint" && _paint.TryGetValue(m.Id, out var pt) ? pt.Textures[0] : null;
+            var tex = m.Type.TypeId == "sp.mask.paint" && _paint.TryGetValue(m.Id, out var pt) && pt.Size == p.Maps.Size ? pt.Textures[0] : null;
             tex?.ToSrv(p.List);
             var srv = m.Type.TypeId switch
             {
@@ -712,7 +703,12 @@ public sealed unsafe partial class MaterialEngine : IDisposable
     void PaintOp(Pass p, PaintLayer l, GpuTexture? mask, float opacity, BlendMode blend)
     {
         if (!_paint.TryGetValue(l.Id, out var paint)) return; // nothing painted yet
-        if (paint.Size != p.Maps.Size) paint = EnsurePaint(l, p.Maps.Size, p.List);
+        if (paint.Size != p.Maps.Size)
+        {
+            // Painting of another texture set (instance) is left alone, resizing it here would damage it.
+            if (Project.SetOf(l) != p.Set) return;
+            paint = EnsurePaint(l, p.Maps.Size, p.List);
+        }
         foreach (var t in paint.Textures) t.ToSrv(p.List);
         var v = l.Parameters;
         uint channels = 0;

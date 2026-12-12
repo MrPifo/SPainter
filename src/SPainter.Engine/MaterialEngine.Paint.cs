@@ -180,17 +180,18 @@ public sealed unsafe partial class MaterialEngine : IPixelSurface
     /// <summary>Resizes the paint of every target in the set to the set resolution (before compositing).</summary>
     void SyncPaintSizes(TextureSet set, int size)
     {
-        void Walk(ILayerContainer c)
+        void Visit(Layer l, int target)
         {
-            foreach (var l in c.Layers)
-            {
-                if (l is PaintLayer && (_paint.ContainsKey(l.Id) || PaintSource?.Invoke(l.Id) != null)) EnsurePaint(l, size);
-                foreach (var m in l.Masks)
-                    if (m.Type.TypeId == "sp.mask.paint" && (_paint.ContainsKey(m.Id) || PaintSource?.Invoke(m.Id) != null)) EnsurePaint(m, size);
-                if (l is GroupLayer g) Walk(g);
-            }
+            if (l is PaintLayer && (_paint.ContainsKey(l.Id) || PaintSource?.Invoke(l.Id) != null)) EnsurePaint(l, target);
+            foreach (var m in l.Masks)
+                if (m.Type.TypeId == "sp.mask.paint" && (_paint.ContainsKey(m.Id) || PaintSource?.Invoke(m.Id) != null)) EnsurePaint(m, target);
+            if (l is GroupLayer g) foreach (var c in g.Layers) Visit(c, target);
         }
-        Walk(set.Stack);
+        foreach (var l in set.Stack.Layers) Visit(l, size);
+        // Instance sources in other texture sets keep their own resolution.
+        if (set.Parent is not Project project) return;
+        foreach (var instance in project.Descendants().OfType<InstanceLayer>().Where(i => Project.SetOf(i) == set))
+            if (Instances.Find(project, instance.SourceId) is { } source && Project.SetOf(source) is { } other && other != set) Visit(source, other.Resolution);
     }
 
     /// <summary>Drops all painted pixels (new or opened project).</summary>

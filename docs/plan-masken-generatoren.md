@@ -1,6 +1,8 @@
 # Plan: Masken-Generatoren neu und KI schlanker
 
-Arbeitsauftrag zum Umsetzen. Alle Entscheidungen hier sind fest.
+Stand 2026-12-13: umgesetzt. Die Datei bleibt als Beschreibung der Entscheidungen.
+
+Abweichungen: Vorschauen werden nur im Speicher gehalten (kein Platten-Cache). Das Maskenfeld und "Add effect" sind `ctl:MaskField`.
 
 ## Regeln
 - Zuerst `CLAUDE.md` und `docs/ui-standard.md` lesen. Sie sind verbindlich.

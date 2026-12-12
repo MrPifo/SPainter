@@ -91,6 +91,12 @@ public sealed class ProjectTools(IAppBridge app) : ToolBase(app)
         ["layerBlendModes"] = new JsonArray([.. Enum.GetNames<BlendMode>().Select(n => (JsonNode)n)]),
         ["maskBlendModes"] = new JsonArray([.. Enum.GetNames<MaskBlend>().Select(n => (JsonNode)n)]),
         ["maskRules"] = "A layer without mask effects is fully visible. The first effect is the generator and defines the mask (its blend is ignored); further effects apply on top (Multiply, Subtract, Max, ...). Every generator has invert, contrast, balance and breakup built in; pattern generators also warp, rotation and stretch. Use those instead of extra Invert or Levels effects.",
+        ["rules"] = new JsonArray(
+            "Keep the stack small: usually 4 to 8 layers per texture set. One layer per material or visible effect.",
+            "No dead layers: nothing hidden, with opacity 0 or without a channel.",
+            "Use the built-in invert, contrast, balance, breakup and warp of the generator instead of extra effects.",
+            "Details shared by several texture sets: build them once in a group and add them with layer_instance.",
+            "Finish with stack_cleanup (first as dry run)."),
         ["exportTemplates"] = new JsonArray([.. ExportTemplates.Load(LibraryPaths.ExportTemplates).Select(t => (JsonNode)new JsonObject { ["id"] = t.Id, ["name"] = t.Name, ["description"] = t.Description })]),
         ["viewModes"] = new JsonArray([.. Enum.GetNames<ViewMode>().Select(n => (JsonNode)n)]),
         ["specFormat"] = "Layer spec: {name, type: fill|group, visible, opacity, blend, parameters:{id:value}, masks:[{type, blend, opacity, parameters}], layers:[...]}. Colors as sRGB hex.",
@@ -204,7 +210,10 @@ public sealed class LayerTools(IAppBridge app) : ToolBase(app)
         var specs = JsonNode.Parse(layers) as JsonArray ?? throw new McpException("Expected a JSON array of layer specs.");
         if (replace) foreach (var l in t.Stack.Layers.ToList()) s.Bus.Execute(new RemoveLayerCommand(l), CommandOrigin.Mcp);
         var added = specs.OfType<JsonObject>().Select(spec => StackSpec.AddLayer(s.Bus, t.Stack, spec, CommandOrigin.Mcp)).ToList();
-        return new JsonObject { ["set"] = t.Name, ["added"] = new JsonArray([.. added.Select(l => (JsonNode)LayerJson(l))]) };
+        var result = new JsonObject { ["set"] = t.Name, ["added"] = new JsonArray([.. added.Select(l => (JsonNode)LayerJson(l))]) };
+        var orphans = s.Project.Descendants().OfType<InstanceLayer>().Where(i => Instances.Find(s.Project, i.SourceId) == null).Select(i => $"{i.Name} ({i.Id.Short})").ToList();
+        if (orphans.Count > 0) result["warning"] = "These instances lost their source: " + string.Join(", ", orphans);
+        return result;
     });
 
     [McpServerTool(Name = "layer_set"), Description("Changes a layer: any of name, visible, opacity, blend, parameters (partial). Example: {\"opacity\":0.5,\"parameters\":{\"roughness\":0.2}}")]
@@ -320,15 +329,31 @@ public sealed class LibraryTools(IAppBridge app) : ToolBase(app)
         }
     }
 
-    [McpServerTool(Name = "layer_instance"), Description("Adds an instance of a fill or paint layer on top of a texture set: same content (follows the source), own masks, opacity and blend. Useful to reuse one material in another texture set.")]
+    [McpServerTool(Name = "layer_instance"), Description("Adds an instance of a fill layer, paint layer or group on top of a texture set: same content (follows the source), own mask and opacity. Build shared details once as a group and instance it into every other texture set instead of rebuilding them.")]
     public Task<string> Instance(string sourceId, string? set = null) => Change("Add Instance", s =>
     {
         var src = Find<Layer>(s, sourceId, "layer");
-        if (src is not (FillLayer or PaintLayer)) throw new McpException("Only fill and paint layers can be instanced.");
+        if (!Instances.CanBeSource(src)) throw new McpException("Only fill layers, paint layers and groups can be instanced.");
         var stack = SetByName(s, set).Stack;
+        if (Instances.WouldRecurse(s.Project, src, stack)) throw new McpException("A group cannot contain an instance of itself.");
         var inst = InstanceLayer.Create(src);
         s.Bus.Execute(new AddLayerCommand(stack, inst, stack.Layers.Count), CommandOrigin.Mcp);
-        return LayerJson(inst);
+        var result = LayerJson(inst);
+        if (Project.SetOf(src) != Project.SetOf(inst) && Instances.HasPainting(s.Project, src)) result["warning"] = "The source contains hand painting, which follows its own UVs and will not fit this texture set.";
+        return result;
+    });
+
+    [McpServerTool(Name = "stack_cleanup"), Description("Lists layers and mask effects without any visible result (hidden, opacity 0, no channel, empty group, instance without source, hidden effect) and removes them with dryRun=false. Anchor layers and instance sources stay. Call it when you are done building.")]
+    public Task<string> Cleanup([Description("Texture set name. Default: all sets.")] string? set = null, bool dryRun = true) => Change("Clean Up", s =>
+    {
+        var result = new JsonArray();
+        foreach (var t in set == null ? [.. s.Project.ActiveSets] : new List<TextureSet> { SetByName(s, set) })
+        {
+            var items = StackCleanup.Find(s.Project, t);
+            foreach (var i in items) result.Add((JsonNode)new JsonObject { ["set"] = t.Name, ["id"] = i.Node.Id.Short, ["name"] = i.Node.Name, ["reason"] = i.Reason });
+            if (!dryRun) StackCleanup.Apply(s.Bus, items, CommandOrigin.Mcp);
+        }
+        return new JsonObject { ["removed"] = !dryRun, ["items"] = result };
     });
 }
 
