@@ -20,5 +20,8 @@ public sealed class ViewportPrefs
     /// <summary>Raised after a change; every view applies the look again (3D and UV share it).</summary>
     public static event Action? Changed;
     public static void Change(Action<ViewportPrefs> change) { Store.Change(change); Changed?.Invoke(); }
+    /// <summary>Raised after a change that did not come from the viewport controls (MCP); the controls show it again.</summary>
+    public static event Action? ChangedOutside;
+    public static void ChangeOutside(Action<ViewportPrefs> change) { Change(change); ChangedOutside?.Invoke(); }
     public static void SaveNow() => Store.Save();
 }

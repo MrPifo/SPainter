@@ -83,6 +83,7 @@ public static class AppServices
         CrashRecoveryAvailable = File.Exists(RunningMarker) && File.Exists(RecoveryFile);
         File.WriteAllText(RunningMarker, Environment.ProcessId.ToString());
         ModelData.DefaultProvider = LoadPreviewMesh;
+        SPainter.Export.Exporter.BitDepth = AppState.Current.ExportBits;
         Session = EditorSession.CreateDefault(Log<EditorSession>());
         Session.Post = a => Avalonia.Threading.Dispatcher.UIThread.Post(a);
         WirePaint();
@@ -111,7 +112,18 @@ public static class AppServices
         WireRecent();
         SessionReplaced?.Invoke(session);
         old.Dispose();
+        TrimMemory();
     }
+
+    /// <summary>
+    /// Gives the memory of big one-off work (save, open, export, bake) back to Windows. Without it the GC keeps the freed
+    /// readback buffers committed until the next large allocation, often hundreds of MB.
+    /// </summary>
+    public static void TrimMemory() => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+    {
+        System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+    }, Avalonia.Threading.DispatcherPriority.Background);
 
     /// <summary>Opened and saved projects go to File > Open Recent (also when MCP opens or saves). Not the recovery copy.</summary>
     static void WireRecent()
@@ -120,6 +132,8 @@ public static class AppServices
         void Add() { if (s.FilePath is { } f && !string.Equals(Path.GetFullPath(f), Path.GetFullPath(RecoveryFile), StringComparison.OrdinalIgnoreCase)) AppState.AddRecent(f); }
         Add();
         s.FileStateChanged += () => Avalonia.Threading.Dispatcher.UIThread.Post(Add);
+        // Everything is on disk: an older recovery copy must not be offered after a killed or hung run.
+        s.Saved += () => { if (!s.IsDirty) DeleteRecovery(); };
     }
 
     /// <summary>Connects the session (document, file) with the GPU paint store: loading feeds it, saving reads it back.</summary>
@@ -131,13 +145,15 @@ public static class AppServices
                 .Concat(session.LoadedPaint.Values.Where(p => !Gpu.Engine.HasPaint(new SPainter.Core.Document.EntityId(p.Target)))).ToList();
         session.BakeProvider = () => Gpu == null ? session.LoadedBake.Values : CollectBakes(session, Gpu);
         session.SelectionChanged += () => Brush.UpdateTarget(session.PaintTarget);
+        session.Saved += TrimMemory;
         Brush.UpdateTarget(session.PaintTarget);
         if (Gpu != null) Gpu.Engine.PaintSource = PaintSource;
         if (Gpu != null) Gpu.Engine.BakeSource = BakeSource;
+        if (Gpu != null) Gpu.Engine.PreviewLimit = AppState.Current.PreviewSize;
     }
 
     internal static SPainter.Engine.PaintBlob? PaintSource(SPainter.Core.Document.EntityId id) =>
-        Session.LoadedPaint.TryGetValue(id.Value, out var p) ? new SPainter.Engine.PaintBlob(id, p.Size, p.IsMask, p.Textures) : null;
+        Session.TakePaint(id.Value) is { } p ? new SPainter.Engine.PaintBlob(id, p.Size, p.IsMask, p.Textures) : null;
 
     // ---------- Baked maps in the project file ----------
 
@@ -160,8 +176,11 @@ public static class AppServices
             if (!_bakeCache.TryGetValue(set.Name, out var cached) || cached.Stamp != stamp)
             {
                 var bake = gpu.Engine.ExportBake(set)!;
-                var maps = SPainter.IO.ProjectFiles.BakeCodec.Encode(set.Resolution, bake.Maps, bits.StoredColorBits, bits.StoredMonoBits);
-                _bakeCache[set.Name] = cached = (stamp, new(set.Name, set.Resolution, bake.CurvatureGain, settings, maps));
+                var size = bake.Size;
+                int colorBits = AppState.Current.CacheColorBits is > 0 and var c ? c : bits.StoredColorBits;
+                int monoBits = AppState.Current.CacheMonoBits is > 0 and var m ? m : bits.StoredMonoBits;
+                _bakeCache[set.Name] = cached = (stamp, new(set.Name, size, bake.CurvatureGain, settings,
+                    () => SPainter.IO.ProjectFiles.BakeCodec.Encode(size, bake.Maps, colorBits, monoBits)));
             }
             result.Add(cached.Data);
         }
@@ -170,14 +189,14 @@ public static class AppServices
 
     static SPainter.Engine.BakedSet? BakeSource(SPainter.Core.Document.TextureSet set, int size)
     {
-        if (Session.TakeBake(set.Name, size) is not { } data) return null;
+        if (Session.TakeBake(set.Name) is not { } data) return null;
         try
         {
-            var maps = SPainter.IO.ProjectFiles.BakeCodec.Decode(size, data.Maps);
+            var maps = SPainter.IO.ProjectFiles.BakeCodec.Decode(data.Size, data.Maps);
             var stamp = --_restored; // negative: never collides with a fresh bake
             _bakeCache[set.Name] = (stamp, data);
             if (System.Text.Json.JsonSerializer.Deserialize<SPainter.Core.Document.BakeValues>(data.Settings) is { } values) Gpu?.RestoreBakeSettings(values);
-            return new(data.CurvatureGain, maps, stamp);
+            return new(data.Size, data.CurvatureGain, maps, stamp);
         }
         catch (Exception e)
         {
@@ -186,17 +205,41 @@ public static class AppServices
         }
     }
 
-    static void Autosave()
+    static async void Autosave()
     {
-        if (!Session.IsDirty) return;
-        try { Session.SaveRecoveryCopy(RecoveryFile); Log<EditorSession>().LogInformation("Recovery copy written"); }
+        if (!Session.IsDirty || !EditorSession.PendingWrites.IsCompleted) return;
+        var origin = Session.FilePath;
+        try { await Session.SaveRecoveryCopyAsync(RecoveryFile); File.WriteAllText(RecoveryOriginFile, origin ?? ""); Log<EditorSession>().LogInformation("Recovery copy written"); }
         catch (Exception e) { Log<EditorSession>().LogWarning(e, "Autosave failed"); }
+    }
+
+    static string ThumbnailDir => Path.Combine(DataDir, "thumbs");
+    /// <summary>What "Clear Cache" removes: baked mesh maps and thumbnails. Everything in there is rebuilt when needed.</summary>
+    public static long CacheBytes => SPainter.IO.ProjectFiles.BakeCache.Bytes
+        + (Directory.Exists(ThumbnailDir) ? new DirectoryInfo(ThumbnailDir).EnumerateFiles().Sum(f => f.Length) : 0);
+    /// <summary>After the setting changed: the engine resizes the maps when the views draw again.</summary>
+    public static void ApplyPreviewSize() => Gpu?.SetPreviewLimit(AppState.Current.PreviewSize);
+    public static void ClearCache()
+    {
+        SPainter.IO.ProjectFiles.BakeCache.Clear();
+        if (!Directory.Exists(ThumbnailDir)) return;
+        foreach (var file in Directory.EnumerateFiles(ThumbnailDir))
+            try { File.Delete(file); } catch (IOException) { }
+    }
+
+    /// <summary>Holds the path of the project the recovery copy was made from.</summary>
+    static string RecoveryOriginFile => RecoveryFile + ".origin";
+    public static string? RecoveryOrigin => File.Exists(RecoveryOriginFile) && File.ReadAllText(RecoveryOriginFile) is { Length: > 0 } path ? path : null;
+    public static void DeleteRecovery()
+    {
+        try { File.Delete(RecoveryFile); File.Delete(RecoveryOriginFile); } catch (IOException) { }
     }
 
     /// <summary>Clean exit: no recovery needed next time.</summary>
     static void ClearRecovery()
     {
-        try { File.Delete(RunningMarker); File.Delete(RecoveryFile); } catch (IOException) { }
+        DeleteRecovery();
+        try { File.Delete(RunningMarker); } catch (IOException) { }
     }
 
     /// <summary>Creates the GPU context on first use, on the compositor's adapter.</summary>
@@ -212,7 +255,8 @@ public static class AppServices
         Gpu = new GpuContext(compositorLuid, debug && System.Environment.GetEnvironmentVariable("SPAINTER_GPU_DEBUG") == "1", Logging, env);
         Gpu.Engine.PaintSource = PaintSource;
         Gpu.Engine.BakeSource = BakeSource;
-        Gpu.BakeActiveChanged += active => { IsBaking = active; if (!active) Session.MarkDirty(); BakeActiveChanged?.Invoke(active); };
+        Gpu.Engine.PreviewLimit = AppState.Current.PreviewSize;
+        Gpu.BakeActiveChanged += active => { IsBaking = active; if (!active) { Session.MarkDirty(); TrimMemory(); } BakeActiveChanged?.Invoke(active); };
         Gpu.BakeProgressChanged += () => BakeProgressChanged?.Invoke();
         Gpu.Engine.ImageLoader = path =>
         {
@@ -227,6 +271,7 @@ public static class AppServices
     {
         try { McpService.StopAsync().Wait(TimeSpan.FromSeconds(2)); } catch (Exception) { }
         _autosave?.Dispose();
+        EditorSession.PendingWrites.Wait();
         ClearRecovery();
         Gpu?.Dispose();
         Environments.Dispose();
@@ -263,12 +308,12 @@ public sealed class GpuContext : IDisposable
     }
 
     public string EnvironmentName => Environment.Name;
+    public void SetPreviewLimit(int size) { Engine.PreviewLimit = size; ResourcesChanged?.Invoke(); }
     string? _lastEngineError;
     string _highPolyPath = "";
     SPainter.Core.Geometry.ModelData? _highPolyModel;
     Task? _highPolyLoad;
     BakeValues? _bakeApplied;
-    static readonly TimeSpan MapPause = TimeSpan.FromMilliseconds(AppConfig.Behavior.Bake.MapPauseMs);
     bool _bakeRequested, _pumping;
 
     /// <summary>The bake settings the maps were (or are being) baked with. Null before the first bake.</summary>
@@ -353,9 +398,7 @@ public sealed class GpuContext : IDisposable
         ResourcesChanged?.Invoke(); // the viewport shows the maps filling up
         if (more)
         {
-            // A short stop after every map, so each result can be seen before the view moves on.
-            if (Engine.MapFinished) Avalonia.Threading.DispatcherTimer.RunOnce(PumpTick, MapPause);
-            else Avalonia.Threading.Dispatcher.UIThread.Post(PumpTick, Avalonia.Threading.DispatcherPriority.Background);
+            Avalonia.Threading.Dispatcher.UIThread.Post(PumpTick, Avalonia.Threading.DispatcherPriority.Background);
             return;
         }
         _pumping = false;
@@ -373,7 +416,7 @@ public sealed class GpuContext : IDisposable
     {
         Engine.SetModel(project.Mesh.Model);
         SyncBake(project);
-        Engine.Retain(project.TextureSets);
+        Engine.Retain(project.ActiveSets);
         var maps = new Dictionary<string, MaterialMaps>(StringComparer.OrdinalIgnoreCase);
         foreach (var set in project.ActiveSets)
         {

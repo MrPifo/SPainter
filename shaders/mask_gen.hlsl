@@ -42,6 +42,16 @@ void CSMaskGen(uint3 id : SV_DispatchThreadID)
     float3 p = posMap[id.xy].xyz;
     float3 n = normalize(nrmMap[id.xy].xyz + 1e-6);
     float3 pn = (p - M.BoundsMin) * M.InvExtent;
+    // UV mapping: the texel is its own position on a flat plane (row 0 on top, like the previews).
+    if (S.Uv != 0)
+    {
+        float2 uv = (id.xy + 0.5) / M.Size;
+        pn = float3(uv.x, 1 - uv.y, 0);
+        n = float3(0, 0, 1);
+    }
+#if defined(MASK_GRUNGE)
+    GenNormal = n;
+#endif
 #if defined(MASK_NOISE) || defined(MASK_GRUNGE)
     float v = Volume(M.Op, Domain3(pn, Prm(0), (uint)Prm(1)), (uint)Prm(1));
 #elif defined(MASK_IMAGES)

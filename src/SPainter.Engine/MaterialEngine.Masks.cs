@@ -22,7 +22,7 @@ public sealed unsafe partial class MaterialEngine
     {
         public uint Invert; public float Contrast, Balance, Breakup;
         public uint BreakupMap; public float Warp, Rotation, Stretch;
-        public uint Axis, Pad0, Pad1, Pad2;
+        public uint Axis, Uv, Pad1, Pad2;
     }
 
     const int SharedSlots = 256;
@@ -63,7 +63,7 @@ public sealed unsafe partial class MaterialEngine
         return (srv, (uint)(slot % SharedSlots));
     }
 
-    void EffectOp(ID3D12GraphicsCommandList4 list, in MaskSpace space, GpuTexture dst, GpuTexture breakupTarget, MaskType type, ParameterBag bag, MaskBlend blend, float opacity, uint parentSrv)
+    void EffectOp(ID3D12GraphicsCommandList4 list, in MaskSpace space, GpuTexture dst, GpuTexture breakupTarget, MaskType type, ParameterBag bag, MaskBlend blend, float opacity, uint parentSrv, MaskEffect? breakup = null, uint breakupSrv = NoTexture)
     {
         (uint Srv, uint Slot) extra = (NoTexture, 0);
         if (type.HasSharedBlock)
@@ -80,14 +80,13 @@ public sealed unsafe partial class MaterialEngine
                 shared.Stretch = bag.GetFloat(MaskTypes.Stretch);
             }
             shared.Axis = type.Schema.Contains(MaskTypes.RotationAxis) ? (uint)MaskTypes.IndexOf(MaskTypes.Axes, bag.Get<string>(MaskTypes.RotationAxis)) : 1u;
-            if (shared.Breakup > 0 && MaskTypes.ByName(bag.Get<string>(MaskTypes.BreakupType)) is { } source)
+            // In UV mode the pattern lies flat in the XY plane, so it also turns around Z.
+            if (type.Schema.Contains(MaskTypes.Mapping) && bag.Get<string>(MaskTypes.Mapping) == "UV") { shared.Uv = 1; shared.Axis = 2; }
+            if (shared.Breakup > 0 && breakup != null)
             {
-                // The breakup noise is any procedural generator, rendered into a helper texture first.
-                var prm = MaskTypes.Pack(source, new ParameterBag(source.Schema));
-                prm[0] = bag.GetFloat(MaskTypes.BreakupScale);
-                prm[1] = bag.Get<int>(MaskTypes.BreakupSeed);
+                // The breakup is a generator with its own settings, rendered into a helper texture first (it has no breakup itself).
                 breakupTarget.ToUav(list);
-                Dispatch(list, space, breakupTarget, MaskPipeline(source), source.OpCode, MaskBlend.Replace, 1, prm, NoTexture, (NoTexture, 0));
+                EffectOp(list, space, breakupTarget, breakupTarget, breakup.Type, breakup.Parameters, MaskBlend.Replace, 1, breakupSrv);
                 breakupTarget.ToSrv(list);
                 shared.BreakupMap = breakupTarget.Srv;
             }

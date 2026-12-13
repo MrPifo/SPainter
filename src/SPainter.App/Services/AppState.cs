@@ -19,6 +19,13 @@ public sealed class AppState
     public double LibraryHeight { get; set; }
     public double UvShare { get; set; }
 
+    /// <summary>Bit depths chosen in Settings > Textures. 0 = default (export template, behavior.toml).</summary>
+    public int ExportBits { get; set; }
+    public int CacheColorBits { get; set; }
+    public int CacheMonoBits { get; set; }
+    /// <summary>Largest map size the viewport computes, 0 = the set resolution. The export always uses the set resolution.</summary>
+    public int PreviewSize { get; set; } = 4096;
+
     public static int MaxRecent { get; } = AppConfig.Behavior.App.RecentFiles;
     static readonly JsonStore<AppState> Store = new("state.json");
     public static AppState Current => Store.Value;

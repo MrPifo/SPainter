@@ -115,7 +115,6 @@ public sealed class View2dBehavior
 }
 public sealed class BakeBehavior
 {
-    [In(0, 5000)] public int MapPauseMs { get; set; }
     [In(50, 5000)] public int HintDelayMs { get; set; }
     [In(8, 16, PowerOfTwo = true)] public int StoredColorBits { get; set; }
     [In(4, 16, PowerOfTwo = true)] public int StoredMonoBits { get; set; }
@@ -182,6 +181,7 @@ public sealed class SizeStyle
     [In(240, 900)] public double MaskPickerHeight { get; set; }
     [In(2, 24)] public double Progress { get; set; }
     [In(48, 240)] public double LabelColumn { get; set; }
+    [In(48, 240)] public double SettingsLabelColumn { get; set; }
     [In(32, 160)] public double ValueColumn { get; set; }
     [In(12, 48)] public double Swatch { get; set; }
     [In(120, 220)] public double Picker { get; set; }

@@ -34,7 +34,7 @@ public sealed partial class ViewportControl
     bool PaintPressed(PointerPressedEventArgs e)
     {
         var p = e.GetCurrentPoint(this);
-        if (!PaintToolActive || !p.Properties.IsLeftButtonPressed || _gpu == null || _renderer == null || Session == null) return false;
+        if (AppServices.IsBaking || !PaintToolActive || !p.Properties.IsLeftButtonPressed || _gpu == null || _renderer == null || Session == null) return false;
         var brush = AppServices.Brush;
         var pos = ToPixels(e.GetPosition(this));
         switch (brush.CurrentTool)
@@ -69,6 +69,13 @@ public sealed partial class ViewportControl
         e.Pointer.Capture(null);
         EndStroke(_erasing ? "Erase Stroke" : "Paint Stroke");
         return true;
+    }
+
+    void PaintCaptureLost()
+    {
+        if (!_painting) return;
+        _painting = false;
+        EndStroke(_erasing ? "Erase Stroke" : "Paint Stroke");
     }
 
     /// <summary>Scripted stroke (MCP): points in normalized viewport coordinates (0..1, top-left), with pressure.</summary>

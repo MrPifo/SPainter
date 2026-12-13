@@ -138,6 +138,21 @@ public sealed partial class LayersToolViewModel : ObservableObject
         _session.Bus.Execute(new AddLayerCommand(c, FillLayer.Create($"Fill Layer {Count}"), i));
     }
 
+    /// <summary>One click: the baked ambient occlusion darkens the base color (a black Multiply fill behind an AO mask).</summary>
+    [RelayCommand]
+    void AddOcclusion()
+    {
+        var (c, i) = InsertPoint();
+        var fill = FillLayer.Create("Ambient Occlusion");
+        using var _ = _session.Bus.BeginGroup("Add Ambient Occlusion");
+        _session.Bus.Execute(new AddLayerCommand(c, fill, i));
+        foreach (var (id, value) in new (string, object)[] { ("useColor", true), ("useRoughness", false), ("useMetallic", false), ("baseColor", new ColorRgba(0, 0, 0, 1)) })
+            _session.Bus.Execute(new SetParameterCommand(fill, id, value));
+        _session.Bus.Execute(LayerCommands.SetBlend(fill, BlendMode.Multiply));
+        _session.Bus.Execute(LayerCommands.SetOpacity(fill, 0.6f));
+        _session.Bus.Execute(new AddMaskCommand(fill, MaskEffect.Create("sp.mask.ao")));
+    }
+
     [RelayCommand]
     void AddPaint()
     {
@@ -335,6 +350,7 @@ public sealed partial class PropertiesToolViewModel : ObservableObject
     {
         Rows.Add(new GeneratorViewModel(_session, layer));
         if (layer.Generator is not { } m) return;
+        Rows.Add(new ToggleViewModel(_session, "Enabled", "Turns the generator on or off.", () => m.Visible, v => LayerCommands.SetMaskVisible(m, v)));
         AddOpacityRow(m);
         AddOwnRows(m);
         AddSharedRows(m);
@@ -352,7 +368,7 @@ public sealed partial class PropertiesToolViewModel : ObservableObject
         Rows.Add(new NumberViewModel(_session, "Opacity", "Strength of this effect.", 0, 1, () => m.Opacity, v => LayerCommands.SetMaskOpacity(m, (float)v)));
     void AddOwnRows(MaskEffect m)
     {
-        foreach (var d in m.Parameters.Schema.Parameters.Where(d => !MaskTypes.SharedIds.Contains(d.Id))) Rows.Add(RowFor(m, d));
+        foreach (var d in m.Parameters.Schema.Parameters.Where(d => !MaskTypes.SharedIds.Contains(d.Id) || d.Id == MaskTypes.Mapping)) Rows.Add(RowFor(m, d));
     }
 
     /// <summary>The settings every generator carries, closed until needed.</summary>
@@ -360,10 +376,17 @@ public sealed partial class PropertiesToolViewModel : ObservableObject
     {
         if (!m.Type.HasSharedBlock) return;
         var shared = m.Parameters.Schema.Parameters.Where(d => MaskTypes.SharedIds.Contains(d.Id)).ToList();
-        Rows.Add(new SectionViewModel("Adjust", collapsed: true));
-        foreach (var d in shared.Where(d => !MaskTypes.BreakupIds.Contains(d.Id))) Rows.Add(RowFor(m, d));
-        Rows.Add(new SectionViewModel("Breakup", collapsed: true));
-        foreach (var d in shared.Where(d => MaskTypes.BreakupIds.Contains(d.Id))) Rows.Add(RowFor(m, d));
+        Rows.Add(new SectionViewModel("Mask Adjust", collapsed: true));
+        foreach (var d in shared.Where(d => d.Id is not (MaskTypes.Breakup or MaskTypes.Mapping))) Rows.Add(RowFor(m, d));
+        Rows.Add(new SectionViewModel("Breakup", collapsed: m.Breakup == null));
+        Rows.Add(new BreakupViewModel(_session, m));
+        if (m.Breakup is not { } b) return;
+        Rows.Add(RowFor(m, shared.First(d => d.Id == MaskTypes.Breakup)));
+        // The breakup is a generator of its own, with all its settings (it has no breakup itself).
+        AddOwnRows(b);
+        // Invert, contrast and friends of the breakup in their own group, so they do not look like a second copy of the mask's.
+        Rows.Add(new SectionViewModel("Breakup Adjust", collapsed: true));
+        foreach (var d in b.Parameters.Schema.Parameters.Where(d => MaskTypes.SharedIds.Contains(d.Id) && d.Id is not (MaskTypes.Breakup or MaskTypes.Mapping))) Rows.Add(RowFor(b, d));
     }
 
     PropertyRowViewModel RowFor(IParameterOwner owner, ParameterDescriptor d) => d.Type switch
@@ -400,7 +423,7 @@ public sealed partial class TextureSetsToolViewModel : ObservableObject
 {
     readonly EditorSession _session;
     bool _syncing;
-    public static IReadOnlyList<string> Resolutions { get; } = ["512", "1024", "2048", "4096"];
+    public static IReadOnlyList<string> Resolutions { get; } = ["512", "1024", "2048", "4096", "8192"];
     public ObservableCollection<TextureSetItemViewModel> Sets { get; } = [];
     public ObservableCollection<PartItemViewModel> Parts { get; } = [];
     [ObservableProperty] public partial TextureSetItemViewModel? Selected { get; set; }

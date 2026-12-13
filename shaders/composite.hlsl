@@ -61,12 +61,18 @@ float4 SampleImage(uint map, uint projection, float tiling, float sharpness, uin
 
 // ---------- Mask effects ----------
 // Generators that read bakes, filters and paint. The procedural and image generators live in mask_gen.hlsl.
+/// Edge wear and dirt: the breakup noise cuts its own shape out of the mask (any generator works), the sharpness also sets how hard.
+float BreakupCut(float mask, float sharpness, inout bool used)
+{
+    if (S.BreakupMap == NoTexture) return mask;
+    used = true;
+    float soft = lerp(0.2, 0.02, sharpness);
+    return mask * lerp(1, smoothstep(0.5 - soft, 0.5 + soft, BreakupNoise()), S.Breakup);
+}
+
 float Generate(uint op, float3 P, float3 N, float2 bake, float current, out bool usedBreakup)
 {
     usedBreakup = false;
-    // Edge wear and dirt shift their threshold with the breakup noise instead of punching holes afterwards.
-    float shift = 0;
-    if ((op == 4 || op == 5) && S.BreakupMap != NoTexture) { shift = (BreakupNoise() - 0.5) * S.Breakup * 0.6; usedBreakup = true; }
     switch (op)
     {
         case 1: return Prm(0);
@@ -75,7 +81,7 @@ float Generate(uint op, float3 P, float3 N, float2 bake, float current, out bool
             float convex = saturate((bake.y - 0.5) * 2);
             float threshold = 1 - Prm(0);
             float width = lerp(0.5, 0.02, Prm(1));
-            return smoothstep(threshold - width, threshold + width, convex + shift);
+            return BreakupCut(smoothstep(threshold - width, threshold + width, convex), Prm(1), usedBreakup);
         }
         case 5: // Dirt: concavity and occlusion.
         {
@@ -83,7 +89,7 @@ float Generate(uint op, float3 P, float3 N, float2 bake, float current, out bool
             float v = lerp(concave, 1 - bake.x, Prm(2));
             float threshold = 1 - Prm(0);
             float width = lerp(0.5, 0.02, Prm(1));
-            return smoothstep(threshold - width, threshold + width, v + shift);
+            return BreakupCut(smoothstep(threshold - width, threshold + width, v), Prm(1), usedBreakup);
         }
         case 6: return bake.x;
         case 7: return bake.y;

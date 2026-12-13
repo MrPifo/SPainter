@@ -333,10 +333,7 @@
     <Setter Property="CornerRadius" Value="{DynamicResource RadiusProgress}" />
   </Style>
 
-  <!-- Dims and blocks the area below while a long process runs (bake). The card in the middle shows the progress. -->
-  <Style Selector="Border.lockOverlay">
-    <Setter Property="Background" Value="{DynamicResource LockBrush}" />
-  </Style>
+  <!-- Progress card of a long process (bake). -->
   <Style Selector="Border.lockCard">
     <Setter Property="Padding" Value="{DynamicResource SpaceCard}" />
     <Setter Property="CornerRadius" Value="{DynamicResource RadiusCard}" />
@@ -427,6 +424,10 @@
     <Setter Property="MinHeight" Value="{DynamicResource SizeItem}" />
     <Setter Property="MinWidth" Value="130" />
     <Setter Property="Padding" Value="{DynamicResource SpaceTab}" />
+  </Style>
+  <Style Selector="TabControl.settings /template/ ContentPresenter#PART_SelectedContentHost">
+    <Setter Property="BorderBrush" Value="{DynamicResource DividerBrush}" />
+    <Setter Property="BorderThickness" Value="1,0,0,0" />
   </Style>
   <Style Selector="Border.settingRow">
     <Setter Property="Padding" Value="8,2" />

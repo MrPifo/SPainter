@@ -63,11 +63,16 @@ float Pattern(uint op, float2 uv, uint seed)
             return max(Lines(uv, seed, Prm(2), len, w), Lines(uv * 1.8 + 5.7, seed + 1, Prm(2) * 0.6, len, w * 0.7));
         }
         case 82: return max(Scuffs(uv, seed, Prm(2), Prm(3)), Scuffs(uv * 1.9 + 4.2, seed + 3, Prm(2) * 0.7, Prm(3)));
-        default: // brushed: long streaks along x
+        default: // brushed: many fine hairlines along x over a few softer bands
         {
-            float along = lerp(5, 0.35, Prm(3)), across = lerp(8, 45, Prm(2));
-            float n = Perlin(float3(uv.x * along, uv.y * across, 0.5), seed) + 0.6 * Perlin(float3(uv.x * along * 2.3, uv.y * across * 2.1, 3.5), seed + 1);
-            return smoothstep(-0.25, 0.45, n);
+            float along = lerp(5, 0.35, Prm(3)), across = lerp(12, 90, Prm(2));
+            float n = 0, amp = 1, f = 1;
+            for (uint o = 0; o < 4; o++)
+            {
+                n += amp * Perlin(float3(uv.x * along * f, uv.y * across * f, 0.5 + o * 3.7), seed + o);
+                f *= 2.6; amp *= 0.7;
+            }
+            return smoothstep(-0.6, 0.6, n);
         }
     }
 }

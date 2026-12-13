@@ -58,6 +58,10 @@
         <ctl:AccentButton Grid.Column="1" Size="Small" Icon="pencil" Margin="6,0,0,0" Command="{Binding PaintCommand}" IsVisible="{Binding IsPaintable}" ToolTip.Tip="Paint into this mask" />
       </Grid>
     </DataTemplate>
+    <DataTemplate DataType="vm:BreakupViewModel">
+      <ctl:MaskField Mode="Breakup" AllowNone="True" Title="{Binding Title}" Detail="{Binding Detail}" Preview="{Binding Preview}" Icon="{Binding Icon}"
+                     Picked="{Binding PickCommand}" Margin="0,2,0,6" ToolTip.Tip="Generator that shapes the breakup. Click to choose another one" />
+    </DataTemplate>
     <DataTemplate DataType="vm:AddEffectViewModel">
       <ctl:MaskField Mode="Effect" Title="Add effect" Picked="{Binding PickCommand}" Margin="0,8,0,6" ToolTip.Tip="Adds a generator or filter on top of the mask" />
     </DataTemplate>

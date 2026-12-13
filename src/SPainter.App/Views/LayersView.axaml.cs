@@ -25,9 +25,13 @@ public partial class LayersView : UserControl
     public LayersView()
     {
         InitializeComponent();
-        var add = new MenuFlyout();
-        add.Opening += (_, _) => Fill(add.Items, AddItems());
-        AddButton.Flyout = add;
+        // A fresh, already filled menu per click: entries added while a flyout opens never reach its presenter.
+        AddButton.Click += (_, _) =>
+        {
+            var add = new MenuFlyout();
+            Fill(add.Items, AddItems());
+            add.ShowAt(AddButton);
+        };
         var context = new ContextMenu();
         context.Opening += (_, _) => Fill(context.Items, ContextItems());
         List.ContextMenu = context;
@@ -61,6 +65,7 @@ public partial class LayersView : UserControl
         yield return Item("Paint Layer", () => vm.AddPaintCommand.Execute(null));
         yield return Item("Instance of Selected", () => vm.AddInstanceCommand.Execute(null), vm.Selected?.Layer is { } source && Instances.CanBeSource(source));
         yield return Item("Group", () => vm.AddGroupCommand.Execute(null));
+        yield return Item("Ambient Occlusion", () => vm.AddOcclusionCommand.Execute(null));
         yield return new Separator();
         yield return Item("Mask...", () => Pick(MaskPickerMode.Generator, vm.SetGenerator), vm.Selected != null);
         yield return Item("Mask Effect...", () => Pick(MaskPickerMode.Effect, type => { if (type != null) vm.AddMask(type.TypeId); }), vm.Selected != null);

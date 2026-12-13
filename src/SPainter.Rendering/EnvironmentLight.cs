@@ -23,15 +23,18 @@ public sealed class EnvironmentLight : IDisposable
         _gpu = gpu;
         Name = name;
         var cubeMips = (int)Math.Log2(CubeSize) + 1;
-        var src = Keep(Upload.TextureRgba32F(gpu, equirectRgba, width, height));
-        var srcSrv = Desc(gpu.Bindless.CreateSrv(src));
-        var cube = Keep(Cube(CubeSize, cubeMips));
+        // The equirect image and the source cube are only needed to build the two cubes the viewport samples.
+        using var src = Upload.TextureRgba32F(gpu, equirectRgba, width, height);
+        using var cube = Cube(CubeSize, cubeMips);
+        var temp = new List<uint>();
+        uint Temp(uint d) { temp.Add(d); return d; }
+        var srcSrv = Temp(gpu.Bindless.CreateSrv(src));
         var spec = Keep(Cube(SpecSize, SpecularMips));
         var irr = Keep(Cube(IrrSize, 1));
-        var cubeUav = Enumerable.Range(0, cubeMips).Select(m => Desc(gpu.Bindless.CreateUav(cube, ArrayUav(m)))).ToArray();
-        var specUav = Enumerable.Range(0, SpecularMips).Select(m => Desc(gpu.Bindless.CreateUav(spec, ArrayUav(m)))).ToArray();
-        var irrUav = Desc(gpu.Bindless.CreateUav(irr, ArrayUav(0)));
-        var cubeSrv = Desc(gpu.Bindless.CreateSrv(cube, CubeSrv(cubeMips)));
+        var cubeUav = Enumerable.Range(0, cubeMips).Select(m => Temp(gpu.Bindless.CreateUav(cube, ArrayUav(m)))).ToArray();
+        var specUav = Enumerable.Range(0, SpecularMips).Select(m => Temp(gpu.Bindless.CreateUav(spec, ArrayUav(m)))).ToArray();
+        var irrUav = Temp(gpu.Bindless.CreateUav(irr, ArrayUav(0)));
+        var cubeSrv = Temp(gpu.Bindless.CreateSrv(cube, CubeSrv(cubeMips)));
         SpecularSrv = Desc(gpu.Bindless.CreateSrv(spec, CubeSrv(SpecularMips)));
         IrradianceSrv = Desc(gpu.Bindless.CreateSrv(irr, CubeSrv(1)));
 
@@ -53,6 +56,7 @@ public sealed class EnvironmentLight : IDisposable
         });
         foreach (var p in new[] { toCube, down, prefilter, irradiance }) p.Dispose();
         rs.Dispose();
+        foreach (var d in temp) gpu.Bindless.Free(d);
     }
 
     static unsafe void Run(ID3D12GraphicsCommandList4 list, ID3D12PipelineState pso, uint src, uint dst, int size, int mips = 1, float roughness = 0, uint samples = 0)
@@ -125,8 +129,9 @@ public static class EnvironmentPresets
 
     static System.Numerics.Vector3 Studio(System.Numerics.Vector3 d)
     {
-        var c = System.Numerics.Vector3.Lerp(V(0.03f, 0.03f, 0.033f), V(0.18f, 0.18f, 0.19f), Math.Clamp(d.Y * 0.5f + 0.5f, 0, 1));
-        c += Box(d, V(0.6f, 0.7f, 0.4f), 0.3f, 6f) + Box(d, V(-0.8f, 0.4f, -0.2f), 0.25f, 3f) + Box(d, V(0.1f, 0.2f, -0.95f), 0.2f, 1.5f);
+        // Dark floor, soft grey ceiling and large soft boxes (key, fill, top, rim): metals need wide bright areas to reflect.
+        var c = System.Numerics.Vector3.Lerp(V(0.03f, 0.03f, 0.033f), V(0.3f, 0.3f, 0.31f), Math.Clamp(d.Y * 0.6f + 0.45f, 0, 1));
+        c += Box(d, V(0.6f, 0.6f, 0.5f), 0.5f, 5f) + Box(d, V(-0.8f, 0.35f, -0.2f), 0.45f, 2.2f) + Box(d, V(0f, 1f, 0f), 0.6f, 2f) + Box(d, V(0.1f, 0.25f, -0.95f), 0.3f, 3f);
         return c;
     }
 
@@ -145,7 +150,9 @@ public static class EnvironmentPresets
 
     static System.Numerics.Vector3 Box(System.Numerics.Vector3 d, System.Numerics.Vector3 dir, float size, float intensity)
     {
-        var a = System.Numerics.Vector3.Dot(d, System.Numerics.Vector3.Normalize(dir));
-        return a > MathF.Cos(size) ? V(intensity, intensity, intensity * 0.97f) : System.Numerics.Vector3.Zero;
+        // Soft edge over the outer 20 % of the angle, like a diffuser.
+        var angle = MathF.Acos(Math.Clamp(System.Numerics.Vector3.Dot(d, System.Numerics.Vector3.Normalize(dir)), -1, 1));
+        var k = 1 - Math.Clamp((angle - size * 0.8f) / (size * 0.2f), 0, 1);
+        return V(intensity, intensity, intensity * 0.97f) * k;
     }
 }

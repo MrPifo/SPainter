@@ -51,7 +51,12 @@ public abstract class ToolBase(IAppBridge app)
     {
         var o = StackSpec.FromLayer(l);
         o["id"] = l.Id.Short;
-        if (o["masks"] is JsonArray masks) for (var i = 0; i < masks.Count; i++) masks[i]!["id"] = l.Masks[i].Id.Short;
+        if (o["masks"] is JsonArray masks)
+            for (var i = 0; i < masks.Count; i++)
+            {
+                masks[i]!["id"] = l.Masks[i].Id.Short;
+                if (l.Masks[i].Breakup is { } b) masks[i]!["breakup"]!["id"] = b.Id.Short;
+            }
         if (l is GroupLayer g && o["layers"] is JsonArray kids) for (var i = 0; i < kids.Count; i++) kids[i] = LayerJson(g.Layers[i]);
         return o;
     }
@@ -90,7 +95,7 @@ public sealed class ProjectTools(IAppBridge app) : ToolBase(app)
         ["sharedMaskParameters"] = SchemaJson(new ParameterSchema([.. MaskTypes.Get("sp.mask.noise").Schema.Parameters.Where(d => MaskTypes.SharedIds.Contains(d.Id))])),
         ["layerBlendModes"] = new JsonArray([.. Enum.GetNames<BlendMode>().Select(n => (JsonNode)n)]),
         ["maskBlendModes"] = new JsonArray([.. Enum.GetNames<MaskBlend>().Select(n => (JsonNode)n)]),
-        ["maskRules"] = "A layer without mask effects is fully visible. The first effect is the generator and defines the mask (its blend is ignored); further effects apply on top (Multiply, Subtract, Max, ...). Every generator has invert, contrast, balance and breakup built in; pattern generators also warp, rotation and stretch. Use those instead of extra Invert or Levels effects.",
+        ["maskRules"] = "A layer without mask effects is fully visible. The first effect is the generator and defines the mask (its blend is ignored); further effects apply on top (Multiply, Subtract, Max, ...). Every generator has invert, contrast and balance built in; pattern generators also warp, rotation and stretch. Its breakup is another generator: set \"breakup\": {type, parameters} on the effect (all settings of that generator, also own images with sp.mask.texture) and breakupAmount for the strength. Use those instead of extra Invert or Levels effects.",
         ["rules"] = new JsonArray(
             "Keep the stack small: usually 4 to 8 layers per texture set. One layer per material or visible effect.",
             "No dead layers: nothing hidden, with opacity 0 or without a channel.",
@@ -140,10 +145,10 @@ public sealed class ProjectTools(IAppBridge app) : ToolBase(app)
     }
 
     [McpServerTool(Name = "project_save"), Description("Saves the project. Without a path it saves to the current file.")]
-    public Task<string> Save([Description("Full path ending in .spt. Optional when the project has a file.")] string? path = null) => App.OnUi(() =>
+    public Task<string> Save([Description("Full path ending in .spt. Optional when the project has a file.")] string? path = null) => App.OnUiAsync(async () =>
     {
         if (path == null && App.Session.FilePath == null) throw new McpException("The project has no file yet. Pass a path ending in .spt.");
-        App.Session.Save(path);
+        await App.Session.SaveAsync(path);
         return $"Saved {App.Session.FilePath}";
     });
 
@@ -168,7 +173,7 @@ public sealed class ProjectTools(IAppBridge app) : ToolBase(app)
     [McpServerTool(Name = "textureset_select"), Description("Makes a texture set active (the Layers panel shows it).")]
     public Task<string> SetSelect(string name) => App.OnUi(() => { var t = SetByName(App.Session, name); App.Session.SelectTextureSet(t); return $"Active texture set: {t.Name}"; });
 
-    [McpServerTool(Name = "textureset_set_resolution"), Description("Map size of a texture set: 512, 1024, 2048 or 4096.")]
+    [McpServerTool(Name = "textureset_set_resolution"), Description("Map size of a texture set: 512, 1024, 2048, 4096 or 8192 (8192 needs about four times the video memory of 4096).")]
     public Task<string> SetResolution(int size, [Description("Texture set name. Default: active set.")] string? set = null) => Change("Resolution", s =>
     {
         var t = SetByName(s, set);
@@ -251,20 +256,21 @@ public sealed class LayerTools(IAppBridge app) : ToolBase(app)
         return LayerJson(l);
     });
 
-    [McpServerTool(Name = "mask_set"), Description("Changes a mask effect: any of visible, opacity, blend, parameters (partial).")]
+    [McpServerTool(Name = "mask_set"), Description("Changes a mask effect: any of visible, opacity, blend, parameters (partial), breakup (a mask effect with type and parameters, or null).")]
     public Task<string> MaskSet(string maskId, string changes) => Change("Set Mask", s =>
     {
         var m = Find<MaskEffect>(s, maskId, "mask effect");
         StackSpec.ApplyMask(s.Bus, m, Obj(changes), CommandOrigin.Mcp);
-        return LayerJson((Layer)m.Parent!);
+        return LayerJson((Layer)(m.Parent is MaskEffect owner ? owner.Parent : m.Parent)!);
     });
 
     [McpServerTool(Name = "mask_remove"), Description("Removes a mask effect.")]
     public Task<string> MaskRemove(string maskId) => Change("Remove Mask", s =>
     {
         var m = Find<MaskEffect>(s, maskId, "mask effect");
-        var layer = (Layer)m.Parent!;
-        s.Bus.Execute(new RemoveMaskCommand(m), CommandOrigin.Mcp);
+        var owner = m.Parent as MaskEffect;
+        var layer = (Layer)(owner != null ? owner.Parent : m.Parent)!;
+        s.Bus.Execute(owner != null ? new SetBreakupCommand(owner, null) : new RemoveMaskCommand(m), CommandOrigin.Mcp);
         return LayerJson(layer);
     });
 
@@ -402,6 +408,14 @@ public sealed class ViewportTools(IAppBridge app) : ToolBase(app)
         (App.Viewport ?? throw new McpException("The viewport is not ready yet.")).View = m;
         App.RequestFrame();
         return $"View: {m}";
+    });
+
+    [McpServerTool(Name = "viewport_set_lighting"), Description("Viewport look (saved like the toolbar controls, viewport only, not exported): sun on/off, intensity and direction, exposure, tonemapper (None, Neutral, Aces), ground shadow and baked AO. Omitted values stay.")]
+    public Task<string> Lighting(bool? sun = null, float? sunIntensity = null, [Description("Sun direction around the model in degrees.")] float? sunAzimuth = null,
+        [Description("Exposure in stops.")] float? exposure = null, string? tonemapper = null, bool? shadowCatcher = null, bool? ao = null) => App.OnUi(() =>
+    {
+        try { return App.SetLighting(sun, sunIntensity, sunAzimuth, exposure, tonemapper, shadowCatcher, ao); }
+        catch (ArgumentException e) { throw new McpException(e.Message); }
     });
 
     [McpServerTool(Name = "viewport_set_environment"), Description("Lighting environment: a built-in sky or an HDRI from the HDRI library folder.")]

@@ -78,6 +78,24 @@ sealed class AppBridge : IAppBridge
         AppServices.Viewport?.RequestFrame();
         return true;
     }
+
+    public string SetLighting(bool? sun, float? sunIntensity, float? sunAzimuthDegrees, float? exposure, string? tonemapper, bool? shadowCatcher, bool? ao)
+    {
+        string? tone = null;
+        if (tonemapper != null)
+            tone = Enum.TryParse<SPainter.Rendering.Tonemapper>(tonemapper, true, out var t) ? t.ToString()
+                : throw new ArgumentException($"Unknown tonemapper '{tonemapper}'. Use: {string.Join(", ", Enum.GetNames<SPainter.Rendering.Tonemapper>())}.");
+        ViewportPrefs.ChangeOutside(p =>
+        {
+            p.SunEnabled = sun ?? p.SunEnabled; p.SunIntensity = sunIntensity ?? p.SunIntensity;
+            p.SunAzimuth = sunAzimuthDegrees is { } deg ? (deg % 360 + 360) % 360 * MathF.PI / 180 : p.SunAzimuth;
+            p.Exposure = exposure ?? p.Exposure; p.Tonemapper = tone ?? p.Tonemapper;
+            p.ShadowCatcher = shadowCatcher ?? p.ShadowCatcher; p.AoEnabled = ao ?? p.AoEnabled;
+        });
+        AppServices.Viewport?.RequestFrame();
+        var c = ViewportPrefs.Current;
+        return $"Sun {(c.SunEnabled ? "on" : "off")}, intensity {c.SunIntensity:0.##}, azimuth {c.SunAzimuth * 180 / MathF.PI:0}°, exposure {c.Exposure:0.##}, tonemapper {c.Tonemapper}, shadow catcher {(c.ShadowCatcher ? "on" : "off")}, AO {(c.AoEnabled ? "on" : "off")}";
+    }
 }
 
 /// <summary>Starts and stops the in-app MCP server. Off by default; the choice is remembered in settings.json.</summary>

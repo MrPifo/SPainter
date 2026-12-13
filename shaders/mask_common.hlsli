@@ -20,7 +20,7 @@ struct MaskShared
 {
     uint Invert; float Contrast; float Balance; float Breakup;
     uint BreakupMap; float Warp; float Rotation; float Stretch;
-    uint Axis; uint Pad0; uint Pad1; uint Pad2;
+    uint Axis; uint Uv; uint Pad1; uint Pad2;
 };
 
 static uint2 CurrentPx;

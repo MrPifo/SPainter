@@ -43,11 +43,14 @@ Core  ← IO / Gpu ← Engine / Rendering ← Application ← App (+ Mcp, Export
 3. **Node-IDs sind stabil, Versionen monoton wachsend.** Caches keyen auf Version, nicht auf Objektidentität.
 4. **Engine ↔ App entkoppelt:** Bildcodecs, Paint-Liefern, Undo-Snapshot-Funktionen werden von oben ins Engine injiziert (Interfaces).
 5. **Dokument `.spt`** = serialisierbarer Stack + Bake-Settings; Geometrie (`MeshData`) ist Runtime-Daten und wird nie im Dokument gespeichert.
-6. **Keine Auto-Bakes.** Mesh Maps entstehen nur durch `StartBake` (Button, F2, MCP). Nach Mesh- oder Auflösungswechsel (und ohne gespeicherte Maps) sind sie neutral, die App zeigt nur den Rebake-Hinweis. Fertig gebakte Maps liegen in der `.spt` (gepackt, Bit-Tiefe in `config/behavior.toml`), beim Öffnen kommen sie zurück.
+6. **Keine Auto-Bakes.** Mesh Maps entstehen nur durch `StartBake` (Button, F2, MCP). Nach Mesh- oder Auflösungswechsel (und ohne gespeicherte Maps) sind sie neutral, die App zeigt nur den Rebake-Hinweis. Fertig gebakte Maps liegen gepackt (Bit-Tiefe in `config/behavior.toml`) im App-Cache (`IO/ProjectFiles/BakeCache`), die `.spt` merkt sich nur ihre IDs. Fehlt die Datei (anderer PC, Cache geleert), neu baken. Leeren: Settings > Storage.
 7. **Shortcuts:** Befehle in `App/Services/Shortcuts.cs`, Standard-Tasten in `config/shortcuts.toml`; Ausführer implementieren `IShortcutHandler`, geändert wird in Settings > Shortcuts.
 8. **Konfiguration** steht in `config/*.toml` (Farben, Größen, Verhalten, technische Grenzen), gelesen über `Core/Config/AppConfig`. Keine neuen festen Werte dieser Art im Code; Regeln in `docs/ui-standard.md`. Nutzer-Einstellungen gewinnen darüber.
+- **Vorschaugröße** (`MaterialEngine.Preview.cs`): Sets über dem Limit (Settings > Textures, Standard 4096) rechnen kleiner, nur der Export rechnet in Set-Auflösung. Sets mit Paint-Layer oder Paint-Maske bleiben voll. Mesh Maps werden in der Vorschaugröße gebacken und beim Größenwechsel skaliert. Größe immer über `SizeOf(set)`, nie `set.Resolution`.
 
-9. **Masken:** Der unterste Masken-Eintrag ist der Generator (`Layer.Generator`, Maskenfeld), sein Blend-Modus zählt nicht. Typen stehen in `Core/Document/MaskTypes.cs`: eigene Parameter (max. 12, Root-Konstanten) plus gemeinsamer Block (Invert, Contrast, Breakup, Warp, ...; Parameter-Puffer). Positions-Generatoren liegen je Kategorie in `shaders/mask_*.hlsli` (Pipeline entsteht erst bei Bedarf), Mesh-Typen und Filter in `composite.hlsl`. Ausgewählt wird im `MaskPickerPanel` mit Vorschau (`Services/MaskPreviews`). Instanzen gehen auch für Gruppen und über Texture Sets.
+9. **Masken:** Der unterste Masken-Eintrag ist der Generator (`Layer.Generator`, Maskenfeld), sein Blend-Modus zählt nicht. Typen stehen in `Core/Document/MaskTypes.cs`: eigene Parameter (max. 12, Root-Konstanten) plus gemeinsamer Block (Invert, Contrast, Breakup, Warp, ...; Parameter-Puffer). Positions-Generatoren liegen je Kategorie in `shaders/mask_*.hlsli` (Pipeline entsteht erst bei Bedarf) und haben `mapping` 3D oder UV (UV = flache Ebene aus der Texelposition), Mesh-Typen und Filter in `composite.hlsl`. Ausgewählt wird im `MaskPickerPanel` mit Vorschau (`Services/MaskPreviews`). Instanzen gehen auch für Gruppen und über Texture Sets. Der Breakup ist ein eigener Kind-Generator (`MaskEffect.Breakup`, eine Ebene) mit allen Reglern, auch eigene Bilder; Stärke = `breakupAmount` des Effekts. Edge Wear und Dirt schneiden seine Form aus der Maske, Sharpness bestimmt die Härte. Die Curvature-Bake liest die geglätteten Vertex-Normalen um jeden Texel, darum erzeugen Facetten runder Low-Poly-Teile keine Edge-Wear-Linien.
+
+11. **Zahlen-Zeilen (`ParameterRow`)**: Der Slider schreibt nur Werte zurück, die der User setzt (Ziehen, Klick, Pfeiltasten). Sein Bereichs-Clamp beim Wiederverwenden einer Zeile darf nie ins Dokument gelangen.
 
 10. **Fester Fensteraufbau** (kein Docking): links Texture-Set, Layers und Library; Mitte Werkzeugleiste über 3D- und UV-Ansicht; rechts „Layer | Brush“; unten Statusleiste (History, Log). Nur Spaltenbreiten sind ziehbar (state.json). Stil matt: kräftige Farbe nur an Primärbutton, aktivem Werkzeug und Auswahlstreifen.
 
@@ -79,7 +82,7 @@ GPU-Projekte (Engine/Gpu) bauen ohne GPU-Karte, laufen nicht voll – Architektu
 
 ## Laufzeitverzeichnisse
 
-- `%LOCALAPPDATA%\SPainter` – `settings.json`, `state.json`, `shortcuts.json`, `viewport.json`, `crashes/`, `thumbs/`
+- `%LOCALAPPDATA%\SPainter` – `settings.json`, `state.json`, `shortcuts.json`, `viewport.json`, `crashes/`, `thumbs/`, `cache/bakes/`
 - `%USERPROFILE%\Documents\SPainter\Library` – User-Library (Texture Sets, Smart Materials, Brushes, Alphas, HDRIs; Ordner wird bei Bedarf angelegt)
 
 ## UI-Standard (Kurzfassung, volle Regeln: docs/ui-standard.md)
@@ -109,4 +112,4 @@ Die user-weite `C:\Users\Lion\.claude\CLAUDE.md` gilt immer zusätzlich. Relevan
 
 ---
 
-*Letztes Update: 2026-12-13 – Neue Masken-Generatoren mit Auswahl-Popup, Gruppen-Instanzen, Aufräum-Werkzeug.*
+*Letztes Update: 2026-12-13 – Curvature aus glatten Normalen, Drips als Laufspuren, Slider-Clamp-Fix, MCP `viewport_set_lighting`.*

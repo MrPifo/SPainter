@@ -30,6 +30,8 @@ public interface IAppBridge
     void FrameModel();
     IReadOnlyList<string> Environments { get; }
     Task<bool> SetEnvironmentAsync(string name);
+    /// <summary>Changes the saved viewport look (null keeps a value) and returns the look after the change.</summary>
+    string SetLighting(bool? sun, float? sunIntensity, float? sunAzimuthDegrees, float? exposure, string? tonemapper, bool? shadowCatcher, bool? ao);
     Engine.MaterialEngine? Engine { get; }
     /// <summary>Paint stroke through normalized viewport points (x, y in 0..1 from top-left, pressure 0..1).</summary>
     string PaintStroke(IReadOnlyList<(float X, float Y, float Pressure)> points, bool erase);

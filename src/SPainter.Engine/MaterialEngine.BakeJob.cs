@@ -7,7 +7,7 @@ namespace SPainter.Engine;
 public enum MeshMap { Normal, Height, AmbientOcclusion, BentNormal, Curvature, Thickness, Id }
 
 /// <summary>Complete mesh maps of a set: normal+height, AO+curvature, thickness, ID, bent normal (tight rows). The stamp changes when they do.</summary>
-public sealed record BakedSet(float CurvatureGain, byte[][] Maps, long Stamp);
+public sealed record BakedSet(int Size, float CurvatureGain, byte[][] Maps, long Stamp);
 
 /// <summary>
 /// The bake as a process: <see cref="StartBake"/> queues it, the app calls <see cref="PumpBake"/> (one GPU step per call) and shows
@@ -17,7 +17,7 @@ public sealed partial class MaterialEngine
 {
     static readonly MeshMap[] Maps = Enum.GetValues<MeshMap>();
     readonly float[] _mapProgress = new float[Enum.GetValues<MeshMap>().Length];
-    IEnumerator<bool>? _bake;
+    IEnumerator<object?>? _bake;
     List<(TextureSet Set, SetMaps Maps)> _baking = [];
 
     long _bakeStamp;
@@ -25,16 +25,23 @@ public sealed partial class MaterialEngine
     /// <summary>Stored mesh maps for a set that gets its maps for the first time (set by the app from the opened file).</summary>
     public Func<TextureSet, int, BakedSet?>? BakeSource { get; set; }
     static GpuTexture[] MeshMapTextures(SetMaps m) => [m.BakedNormal, m.Bake, m.Thickness, m.IdMap, m.Bent];
-    SetMaps? Complete(TextureSet set) => _sets.TryGetValue(set, out var m) && m.Size == set.Resolution && m.Baked && !m.BakeIncomplete && !IsBaking ? m : null;
+    SetMaps? Complete(TextureSet set) => _sets.TryGetValue(set, out var m) && m.Size == SizeOf(set) && m.Baked && !m.BakeIncomplete && !IsBaking ? m : null;
     /// <summary>Identifies the current bake of a set, or null when it has no complete one.</summary>
     public long? BakeStamp(TextureSet set) => Complete(set)?.BakeStamp;
     public BakedSet? ExportBake(TextureSet set) => Complete(set) is not { } m ? null
-        : new BakedSet(m.CurvatureGain, [.. MeshMapTextures(m).Select(t => Readback.Texture(_gpu, t, BytesPerTexel(t)))], m.BakeStamp);
+        : new BakedSet(m.Size, m.CurvatureGain, [.. MeshMapTextures(m).Select(t => Readback.Texture(_gpu, t, BytesPerTexel(t)))], m.BakeStamp);
     void RestoreBake(TextureSet set, SetMaps maps)
     {
         if (BakeSource?.Invoke(set, maps.Size) is not { } bake) return;
         var textures = MeshMapTextures(maps);
-        for (var i = 0; i < textures.Length; i++) UploadTexture(textures[i], bake.Maps[i]);
+        for (var i = 0; i < textures.Length; i++)
+        {
+            if (bake.Size == maps.Size) { UploadTexture(textures[i], bake.Maps[i]); continue; }
+            // Saved at another size (preview setting changed): scale it.
+            using var stored = new GpuTexture(_gpu, textures[i].Format, bake.Size, "Stored bake");
+            UploadTexture(stored, bake.Maps[i]);
+            if (textures[i] == maps.IdMap) CopyNearest(stored, textures[i]); else Resample(stored, textures[i]);
+        }
         maps.CurvatureGain = bake.CurvatureGain;
         maps.BakeStamp = bake.Stamp;
         maps.Baked = true;
@@ -49,8 +56,6 @@ public sealed partial class MaterialEngine
     /// <summary>0..1 per map (index = <see cref="MeshMap"/>), over all texture sets.</summary>
     public IReadOnlyList<float> MapProgress => _mapProgress;
 
-    /// <summary>True right after the step that finished <see cref="CurrentMap"/> (the app pauses there).</summary>
-    public bool MapFinished { get; private set; }
 
     string StructKey() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(_model!.Source).ToString();
 
@@ -66,8 +71,8 @@ public sealed partial class MaterialEngine
         _bake = BakeSteps().GetEnumerator();
     }
 
-    /// <summary>Map after map, set after set, in row bands. Yields true when a map is done for all sets.</summary>
-    IEnumerable<bool> BakeSteps()
+    /// <summary>Map after map, set after set, in row bands. Yields after every GPU step.</summary>
+    IEnumerable<object?> BakeSteps()
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var scene = HighPolyScene() ?? _scene;
@@ -84,13 +89,13 @@ public sealed partial class MaterialEngine
                 {
                     RayBandStep(maps, scene, scene != _scene, map, row, Math.Min(band, size - row));
                     _mapProgress[(int)map] = (i + 0.95f * Math.Min(size, row + band) / size) / _baking.Count;
-                    yield return false;
+                    yield return null;
                 }
                 if (map == MeshMap.Curvature) { Denoise(maps, thickness: false); NormalizeCurvature(maps); }
                 if (map == MeshMap.Thickness) Denoise(maps, thickness: true);
                 Refresh(set, maps);
                 _mapProgress[(int)map] = (i + 1f) / _baking.Count;
-                yield return i == _baking.Count - 1;
+                yield return null;
             }
         }
         _log.LogInformation("Baked {Sets} set(s): AO {Samples} rays, {Ms:0} ms", _baking.Count, Bake.AoSamples, sw.Elapsed.TotalMilliseconds);
@@ -107,11 +112,10 @@ public sealed partial class MaterialEngine
     /// <summary>One GPU step of the running bake. False when the bake is over.</summary>
     public bool PumpBake()
     {
-        MapFinished = false;
         if (_bake == null) return false;
         try
         {
-            if (_bake.MoveNext()) { MapFinished = _bake.Current; return true; }
+            if (_bake.MoveNext()) return true;
             End(incomplete: false);
         }
         catch (Exception e)
@@ -143,5 +147,5 @@ public sealed partial class MaterialEngine
     }
 
     /// <summary>True when a set has no complete bake: never baked (new project, model or resolution), cancelled or failed.</summary>
-    public bool NeedsBake(IEnumerable<TextureSet> sets) => sets.Any(s => !_sets.TryGetValue(s, out var m) || m.Size != s.Resolution || !m.Baked || m.BakeIncomplete);
+    public bool NeedsBake(IEnumerable<TextureSet> sets) => sets.Any(s => !_sets.TryGetValue(s, out var m) || m.Size != SizeOf(s) || !m.Baked || m.BakeIncomplete);
 }

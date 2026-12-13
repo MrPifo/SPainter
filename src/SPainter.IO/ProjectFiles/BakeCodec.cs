@@ -1,9 +1,19 @@
+using System.Collections.Concurrent;
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 
 namespace SPainter.IO.ProjectFiles;
 
-/// <summary>Baked mesh maps of one texture set as stored in the project: one packed blob per map (see <see cref="BakeCodec"/>).</summary>
-public sealed record BakeData(string Set, int Size, float CurvatureGain, string Settings, byte[][] Maps);
+/// <summary>Baked mesh maps of one texture set, one packed blob per map (see <see cref="BakeCodec"/>), stored in the <see cref="BakeCache"/>.</summary>
+public sealed record BakeData(string Set, int Size, float CurvatureGain, string Settings)
+{
+    readonly Lazy<byte[][]> _maps = new([]);
+    public Guid Id { get; init; } = Guid.NewGuid();
+    public BakeData(string set, int size, float curvatureGain, string settings, byte[][] maps) : this(set, size, curvatureGain, settings) => _maps = new(maps);
+    /// <summary>Packs on first access, so a save can do it off the UI thread.</summary>
+    public BakeData(string set, int size, float curvatureGain, string settings, Func<byte[][]> pack) : this(set, size, curvatureGain, settings) => _maps = new(pack);
+    public byte[][] Maps => _maps.Value;
+}
 
 /// <summary>
 /// Packs the mesh maps small: every channel on its own, scaled between its lowest and highest value into 4, 8 or 16 bits,
@@ -31,7 +41,7 @@ public static class BakeCodec
             var (channels, half, color) = Layout[m];
             var texels = size * size;
             using var ms = new MemoryStream();
-            using (var z = new ZLibStream(ms, CompressionLevel.Optimal, leaveOpen: true))
+            using (var z = new ZLibStream(ms, CompressionLevel.Fastest, leaveOpen: true))
             using (var w = new BinaryWriter(z))
                 for (var c = 0; c < channels; c++)
                 {
@@ -74,27 +84,37 @@ public static class BakeCodec
         {
             var (channels, half, _) = Layout[m];
             var texels = size * size;
+            // Unzipping is sequential per map; undoing the deltas and unpacking then run on all cores.
+            var planes = new (int Bits, float Min, float Max, byte[] Data)[channels];
+            using (var r = new BinaryReader(new ZLibStream(new MemoryStream(blobs[m]), CompressionMode.Decompress)))
+                for (var c = 0; c < channels; c++)
+                {
+                    if (!half) { planes[c] = (8, 0, 0, Read(r, texels)); continue; }
+                    int bits = r.ReadByte();
+                    float min = r.ReadSingle(), max = r.ReadSingle();
+                    planes[c] = (bits, min, max, Read(r, (texels * bits + 7) / 8));
+                }
             var raw = new byte[texels * channels * (half ? 2 : 1)];
-            using var z = new ZLibStream(new MemoryStream(blobs[m]), CompressionMode.Decompress);
-            using var r = new BinaryReader(z);
-            for (var c = 0; c < channels; c++)
+            Parallel.For(0, channels, c =>
             {
-                if (!half)
-                {
-                    var plane = Read(r, texels);
-                    for (var i = 0; i < texels; i++) raw[i * channels + c] = plane[i];
-                    continue;
-                }
-                int bits = r.ReadByte();
-                float min = r.ReadSingle(), max = r.ReadSingle();
-                var packed = Read(r, (texels * bits + 7) / 8);
+                var (bits, min, max, data) = planes[c];
+                Undelta(data);
                 var step = (max - min) / ((1 << bits) - 1);
-                for (var i = 0; i < texels; i++)
+                Parallel.ForEach(Partitioner.Create(0, texels), range =>
                 {
-                    var q = bits switch { 16 => packed[i * 2] | packed[i * 2 + 1] << 8, 8 => packed[i], _ => packed[i / 2] >> (i % 2 * 4) & 15 };
-                    BitConverter.TryWriteBytes(raw.AsSpan((i * channels + c) * 2, 2), (Half)(min + q * step));
-                }
-            }
+                    if (!half)
+                    {
+                        for (var i = range.Item1; i < range.Item2; i++) raw[i * channels + c] = data[i];
+                        return;
+                    }
+                    var target = MemoryMarshal.Cast<byte, Half>(raw.AsSpan());
+                    for (var i = range.Item1; i < range.Item2; i++)
+                    {
+                        var q = bits switch { 16 => data[i * 2] | data[i * 2 + 1] << 8, 8 => data[i], _ => data[i / 2] >> (i % 2 * 4) & 15 };
+                        target[i * channels + c] = (Half)(min + q * step);
+                    }
+                });
+            });
             result[m] = raw;
         });
         return result;
@@ -119,12 +139,14 @@ public static class BakeCodec
         for (var i = data.Length - 1; i > 0; i--) data[i] -= data[i - 1];
     }
 
-    /// <summary>Reads a plane and undoes <see cref="Delta"/>.</summary>
     static byte[] Read(BinaryReader r, int count)
     {
         var data = r.ReadBytes(count);
         if (data.Length != count) throw new InvalidDataException("The stored mesh maps are cut off.");
-        for (var i = 1; i < count; i++) data[i] += data[i - 1];
         return data;
+    }
+    static void Undelta(byte[] data)
+    {
+        for (var i = 1; i < data.Length; i++) data[i] += data[i - 1];
     }
 }

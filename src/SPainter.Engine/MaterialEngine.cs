@@ -18,6 +18,8 @@ namespace SPainter.Engine;
 public sealed class SetMaps : IDisposable
 {
     public int Size { get; }
+    /// <summary>Resolution of the set these maps were made for; Size is smaller for a preview.</summary>
+    internal int Resolution;
     public GpuTexture Position { get; }   // RGBA32F world position, w = coverage (1 inside, 0.5 dilated, 0 empty)
     public GpuTexture Normal { get; }     // RGBA16F smooth vertex normal
     public GpuTexture Bake { get; }       // RG16F x = AO, y = curvature (0.5 flat)
@@ -29,7 +31,6 @@ public sealed class SetMaps : IDisposable
     public GpuTexture Nearest { get; }    // R32_UINT packed x|y<<16 of the nearest covered texel (export dilation)
     public GpuTexture Ids { get; }        // R32_UINT (part+1)<<24 | triangle, 0 = empty (fill tool)
     public GpuTexture Tangent { get; }    // RGBA16F tangent + bitangent sign (normal maps, triplanar)
-    public GpuTexture NormalDetail { get; } // RGBA16F normal channel (tangent space) before height detail
     public GpuTexture BakedNormal { get; } // RGBA16F baked tangent normal (xyz) + baked height (w), flat without high poly
     public GpuTexture Thickness { get; }  // R16F baked thickness (1 = thick)
     public GpuTexture IdMap { get; }      // RGBA8 ID color, alpha = part index / 255
@@ -64,7 +65,6 @@ public sealed class SetMaps : IDisposable
         Nearest = new(gpu, Format.R32_UInt, size, name + " Nearest");
         Ids = new(gpu, Format.R32_UInt, size, name + " Ids", ResourceFlags.AllowRenderTarget);
         Tangent = new(gpu, Format.R16G16B16A16_Float, size, name + " Tangent", ResourceFlags.AllowRenderTarget);
-        NormalDetail = new(gpu, Format.R16G16B16A16_Float, size, name + " Normal Channel");
         BakedNormal = new(gpu, Format.R16G16B16A16_Float, size, name + " Baked Normal");
         Thickness = new(gpu, Format.R16_Float, size, name + " Thickness");
         IdMap = new(gpu, Format.R8G8B8A8_UNorm, size, name + " ID");
@@ -75,7 +75,7 @@ public sealed class SetMaps : IDisposable
 
     public void Dispose()
     {
-        foreach (var t in new[] { Position, Normal, Bake, Color, Material, Height, Emission, FinalNormal, Nearest, Ids, Tangent, NormalDetail, BakedNormal, Thickness, IdMap, Coverage, Bent }) t.Dispose();
+        foreach (var t in new[] { Position, Normal, Bake, Color, Material, Height, Emission, FinalNormal, Nearest, Ids, Tangent, BakedNormal, Thickness, IdMap, Coverage, Bent }) t.Dispose();
     }
 }
 
@@ -125,6 +125,9 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         _scene = _model.Parts.Count > 0 ? new RayScene(_gpu, _model) : null;
         _log.LogInformation("Model on GPU: {Parts} parts, {Tris} triangles, ray scene in {Ms:0} ms",
             _model.Parts.Count, model.Parts.Sum(p => p.Indices.Length / 3), sw.Elapsed.TotalMilliseconds);
+        foreach (var o in UvOverlaps.Find(model).Where(o => o.Share > 0.01f))
+            _log.LogWarning("UV overlap in '{Set}': {Share:P0} of the texels are used twice, mostly by '{A}' and '{B}'. Paint, masks and height of one part show up on the other.",
+                o.Material, o.Share, o.PartA, o.PartB);
     }
 
     /// <summary>Maps of a set, created on demand, composited if the stack changed. Null without a model. Never bakes: see <see cref="StartBake"/>.</summary>
@@ -152,48 +155,63 @@ public sealed unsafe partial class MaterialEngine : IDisposable
     SetMaps Ensure(TextureSet set)
     {
         BuildPipelines();
-        if (!_sets.TryGetValue(set, out var maps) || maps.Size != set.Resolution)
+        var size = SizeOf(set);
+        SetMaps? old = null;
+        if (!_sets.TryGetValue(set, out var maps) || maps.Size != size)
         {
-            if (maps != null) { _gpu.Queue.Flush(); CancelBake(); maps.Dispose(); }
-            maps = _sets[set] = new SetMaps(_gpu, set.Resolution, set.Name);
+            if (maps != null) { _gpu.Queue.Flush(); CancelBake(); old = maps; }
+            maps = _sets[set] = new SetMaps(_gpu, size, set.Name) { Resolution = set.Resolution };
         }
         var model = maps.StructKey != StructKey();
         if (model || maps.ShaderStamp != _stamp)
         {
             RasterStep(set, maps);
             BuildNearest(maps);
-            if (model) { ResetMeshMaps(maps); RestoreBake(set, maps); }
+            if (model) { ResetMeshMaps(maps); if (!CarryBake(old ?? (_full == set ? _parked : null), maps)) RestoreBake(set, maps); }
             maps.StructKey = StructKey();
             maps.ShaderStamp = _stamp;
             maps.CompositedSignature = -1;
         }
+        if (old != null) { _gpu.Queue.Flush(); old.Dispose(); TrimScratch(); }
         return maps;
     }
 
     public SetMaps? Peek(TextureSet set) => _sets.GetValueOrDefault(set);
 
-    /// <summary>Drops GPU maps of sets that are no longer in the project.</summary>
+    /// <summary>Drops GPU maps of sets that are not shown (removed or orphaned) and scratch textures of sizes no set uses.</summary>
     public void Retain(IEnumerable<TextureSet> sets)
     {
         var keep = sets.ToHashSet();
-        foreach (var s in _sets.Keys.Where(s => !keep.Contains(s)).ToList())
-        {
-            _gpu.Queue.Flush();
-            CancelBake();
-            _sets[s].Dispose();
-            _sets.Remove(s);
-        }
+        var drop = _sets.Keys.Where(s => !keep.Contains(s)).ToList();
+        if (drop.Count == 0) return;
+        _gpu.Queue.Flush();
+        if (_baking.Any(b => drop.Contains(b.Set))) CancelBake();
+        foreach (var s in drop) { _sets[s].Dispose(); _sets.Remove(s); }
+        TrimScratch();
     }
 
-    /// <summary>Changes whenever any node of the set's stack changes (versions only grow, undo included).</summary>
+    /// <summary>Frees mask pools, anchors and normal scratch textures of sizes no set has any more (after a resolution change).</summary>
+    void TrimScratch()
+    {
+        var sizes = _sets.Values.Select(m => m.Size).ToHashSet();
+        foreach (var size in _maskPool.Keys.Where(s => !sizes.Contains(s)).ToList()) { foreach (var t in _maskPool[size]) t.Dispose(); _maskPool.Remove(size); }
+        foreach (var key in _anchors.Keys.Where(k => !sizes.Contains(k.Item1)).ToList()) { _anchors[key].Dispose(); _anchors.Remove(key); }
+        foreach (var size in _normalScratch.Keys.Where(s => !sizes.Contains(s)).ToList()) { _normalScratch[size].Dispose(); _normalScratch.Remove(size); }
+    }
+
+    /// <summary>Changes whenever any node of the set's stack changes (versions only grow, undo included; ids tell replaced nodes apart).</summary>
     long Signature(TextureSet set)
     {
         long sig = set.Version * 31 + set.Stack.Version;
         var expanded = new HashSet<Layer>();
         void Add(Layer l)
         {
-            sig = sig * 17 + l.Version + l.Masks.Count + (l.IsAnchor ? 3 : 0);
-            foreach (var m in l.Masks) sig = sig * 13 + m.Version;
+            sig = sig * 17 + l.Id.GetHashCode() + l.Version + l.Masks.Count + (l.IsAnchor ? 3 : 0);
+            foreach (var m in l.Masks)
+            {
+                sig = sig * 13 + m.Id.GetHashCode() + m.Version;
+                if (m.Breakup is { } b) sig = sig * 11 + b.Id.GetHashCode() + b.Version;
+            }
             // The whole source tree counts: a change anywhere in it changes what the instance shows.
             if (l is InstanceLayer inst && FindLayer(set, inst.SourceId) is { } src && expanded.Add(src)) { Add(src); expanded.Remove(src); }
             if (l is GroupLayer g) Walk(g);
@@ -500,12 +518,16 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         pool = Enumerable.Range(0, MaxDepth + 2).Select(i => new GpuTexture(_gpu, Format.R16_Float, size, $"Mask {i} @{size}")).ToArray();
         return _maskPool[size] = pool;
     }
+    /// <summary>Normal channel before height detail: only needed while compositing, so all sets of a size share it.</summary>
+    GpuTexture NormalScratch(int size) => _normalScratch.TryGetValue(size, out var t) ? t : _normalScratch[size] = new GpuTexture(_gpu, Format.R16G16B16A16_Float, size, $"Normal Channel @{size}");
+    readonly Dictionary<int, GpuTexture> _normalScratch = [];
 
     sealed class Pass(MaterialEngine e, ID3D12GraphicsCommandList4 list, SetMaps maps, Vector3 bmin, Vector3 bsize)
     {
         public readonly ID3D12GraphicsCommandList4 List = list;
         public readonly SetMaps Maps = maps;
         public readonly GpuTexture[] Pool = e.Masks(maps.Size);
+        public readonly GpuTexture NormalDetail = e.NormalScratch(maps.Size);
         public float InvExtent => Space.InvExtent;
         public Vector3 BMin => Space.BMin;
         public int Layers, MaskOps;
@@ -527,19 +549,19 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         {
             pass = new Pass(this, list, maps, bmin, bmax - bmin) { Set = set };
             list.SetComputeRootSignature(_rs);
-            foreach (var t in new[] { maps.Color, maps.Material, maps.Height, maps.Emission, maps.NormalDetail }) t.ToUav(list);
+            foreach (var t in new[] { maps.Color, maps.Material, maps.Height, maps.Emission, pass.NormalDetail }) t.ToUav(list);
             list.SetPipelineState(_clear);
-            Dispatch(list, maps.Size, maps.Color.Uav, maps.Material.Uav, maps.Height.Uav, maps.Emission.Uav, (uint)maps.Size, maps.NormalDetail.Uav, 0, 0);
+            Dispatch(list, maps.Size, maps.Color.Uav, maps.Material.Uav, maps.Height.Uav, maps.Emission.Uav, (uint)maps.Size, pass.NormalDetail.Uav, 0, 0);
             _fillSlot = 0;
             _sharedSlot = 0;
             list.ResourceBarrierUnorderedAccessView(null!);
             Stack(pass, set.Stack, null, 0);
-            maps.Height.ToSrv(list); maps.NormalDetail.ToSrv(list); maps.FinalNormal.ToUav(list);
+            maps.Height.ToSrv(list); pass.NormalDetail.ToSrv(list); maps.FinalNormal.ToUav(list);
             list.SetPipelineState(_final);
             var fd = new uint[8];
             fd[0] = maps.Position.Srv; fd[1] = maps.Height.Srv; fd[2] = maps.FinalNormal.Uav; fd[3] = (uint)maps.Size;
             fd[4] = BitConverter.SingleToUInt32Bits(Bake.HeightDepth / pass.InvExtent);
-            fd[5] = maps.NormalDetail.Srv;
+            fd[5] = pass.NormalDetail.Srv;
             fd[6] = maps.BakedNormal.Srv;
             Dispatch(list, maps.Size, fd);
             GenerateMips(list, maps);
@@ -660,7 +682,9 @@ public sealed unsafe partial class MaterialEngine : IDisposable
                 _ => tex?.Srv ?? NoTexture,
             };
             // The first effect is the generator of the layer: it defines the mask, whatever its blend mode says.
-            EffectOp(p.List, p.Space, dst, p.Pool[^1], m.Type, m.Parameters, i == 0 ? MaskBlend.Replace : m.Blend, m.Opacity, srv);
+            var breakup = m.Breakup;
+            var breakupSrv = breakup?.Type.Category == MaskCategory.Images ? ImageSrv(breakup.Parameters.Get<string>("image")) : NoTexture;
+            EffectOp(p.List, p.Space, dst, p.Pool[^1], m.Type, m.Parameters, i == 0 ? MaskBlend.Replace : m.Blend, m.Opacity, srv, breakup, breakupSrv);
             p.MaskOps++;
         }
         if (parent != null) { parent.ToSrv(p.List); MaskOp(p.List, p.Space, dst, 30, parent.Srv); }
@@ -691,7 +715,7 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         f[12] = v.GetFloat("roughness"); f[13] = v.GetFloat("metallic"); f[14] = v.GetFloat("specular"); f[15] = v.GetFloat("ao");
         f[16] = v.GetFloat("height"); f[17] = e.R; f[18] = e.G; f[19] = e.B;
         k[20] = _fillExtraSrv; k[21] = (uint)slot; k[22] = p.Maps.Position.Srv; k[23] = p.Maps.Normal.Srv;
-        k[24] = p.Maps.Tangent.Srv; k[25] = p.Maps.NormalDetail.Uav; f[26] = p.InvExtent;
+        k[24] = p.Maps.Tangent.Srv; k[25] = p.NormalDetail.Uav; f[26] = p.InvExtent;
         f[28] = p.BMin.X; f[29] = p.BMin.Y; f[30] = p.BMin.Z;
         p.List.SetPipelineState(_layer);
         p.List.SetComputeRoot32BitConstants(0, 32, k, 0);
@@ -739,6 +763,7 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         foreach (var m in _sets.Values) m.Dispose();
         foreach (var pool in _maskPool.Values) foreach (var t in pool) t.Dispose();
         foreach (var t in _anchors.Values) t.Dispose();
+        foreach (var t in _normalScratch.Values) t.Dispose();
         DisposeMasks();
         _groundTex?.Dispose();
         _scene?.Dispose(); _model?.Dispose();

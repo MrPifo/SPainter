@@ -56,9 +56,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         RedoCommand.NotifyCanExecuteChanged();
     }
 
-    [RelayCommand(CanExecute = nameof(CanUndo))] void Undo() => _session.Bus.Undo();
+    // Not while a brush stroke is held: its undo step only exists after the release.
+    [RelayCommand(CanExecute = nameof(CanUndo))] void Undo() { if (Services.AppServices.Gpu?.Engine.IsStroking != true) _session.Bus.Undo(); }
     bool CanUndo() => _session.Bus.CanUndo;
-    [RelayCommand(CanExecute = nameof(CanRedo))] void Redo() => _session.Bus.Redo();
+    [RelayCommand(CanExecute = nameof(CanRedo))] void Redo() { if (Services.AppServices.Gpu?.Engine.IsStroking != true) _session.Bus.Redo(); }
     bool CanRedo() => _session.Bus.CanRedo;
 
     [RelayCommand] void ShowLayerTab() => ShowBrush = false;

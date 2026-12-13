@@ -137,6 +137,29 @@ public class CommandBusTests
         for (var i = 0; i < 5; i++) bus.Execute(new SetParameterCommand(Base, "ao", i / 10f));
         Assert.Equal(3, bus.UndoLabels.Count);
     }
+
+    sealed class Surface : IPixelSurface
+    {
+        public List<TileSnapshot> Written = [];
+        public void WriteTiles(EntityId target, int tileSize, IReadOnlyList<TileSnapshot> tiles) => Written = [.. tiles];
+    }
+
+    [Fact]
+    public void PaintStroke_KeepsTilesSmall_AndWritesThemBackExactly()
+    {
+        var before = new TileSnapshot(1, 2, 3, new byte[64 * 64 * 8]);
+        var afterData = Enumerable.Range(0, 64 * 64 * 8).Select(i => (byte)(i % 7)).ToArray();
+        var surface = new Surface();
+        var stroke = new PaintStrokeCommand(Base, surface, 64, [before], [new TileSnapshot(1, 2, 3, afterData)], "Stroke");
+        _bus.Execute(stroke);
+        Assert.Empty(surface.Written); // the pixels are on the GPU already
+        Assert.True(stroke.Bytes < afterData.Length / 4);
+        _bus.Undo();
+        Assert.Equal((1, 2, 3), (surface.Written[0].Texture, surface.Written[0].TileX, surface.Written[0].TileY));
+        Assert.Equal(before.Data, surface.Written[0].Data);
+        _bus.Redo();
+        Assert.Equal(afterData, surface.Written[0].Data);
+    }
 }
 
 public class ParameterTests

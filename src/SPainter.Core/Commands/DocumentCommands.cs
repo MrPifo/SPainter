@@ -83,7 +83,7 @@ public static class LayerCommands
     public static ICommand SetExportTemplate(Project p, string id) => new SetPropertyCommand<string>(p, nameof(Project.ExportTemplateId), () => p.ExportTemplateId, x => p.ExportTemplateId = x, id, "Set Export Template");
     public static ICommand SetPartVisible(MeshPartNode p, bool v) => new SetPropertyCommand<bool>(p, nameof(MeshPartNode.Visible), () => p.Visible, x => p.Visible = x, v, v ? $"Show {p.Name}" : $"Hide {p.Name}");
     public static ICommand SetResolution(TextureSet s, int size) => new SetPropertyCommand<int>(s, nameof(TextureSet.Resolution), () => s.Resolution, x => s.Resolution = x,
-        size is 256 or 512 or 1024 or 2048 or 4096 ? size : throw new Parameters.ParameterException($"Resolution {size} is not supported. Use 256, 512, 1024, 2048 or 4096."), $"Resolution {size}");
+        size is 256 or 512 or 1024 or 2048 or 4096 or 8192 ? size : throw new Parameters.ParameterException($"Resolution {size} is not supported. Use 256, 512, 1024, 2048, 4096 or 8192."), $"Resolution {size}");
 }
 
 /// <summary>Inserts a layer into a stack or group (index = position from bottom; -1 = top).</summary>
@@ -203,6 +203,38 @@ public sealed class RemoveMaskCommand(MaskEffect mask) : ICommand
         _layer.Masks.Insert(_index, mask);
         mask.Parent = _layer;
         ctx.Report(new NodeAdded(mask, _layer, _index));
+    }
+}
+
+/// <summary>Sets the breakup generator of a mask effect, replacing the old one. Null removes it.</summary>
+public sealed class SetBreakupCommand(MaskEffect effect, MaskEffect? breakup) : ICommand
+{
+    MaskEffect? _old;
+    public string Label => breakup == null ? "Remove Breakup" : $"Set Breakup {breakup.Name}";
+
+    public void Execute(CommandContext ctx)
+    {
+        if (breakup != null && !breakup.Type.CanBreakUp) throw new InvalidOperationException($"'{breakup.Type.DisplayName}' cannot be used as breakup.");
+        _old = effect.Breakup;
+        Swap(ctx, _old, breakup);
+    }
+
+    public void Undo(CommandContext ctx) => Swap(ctx, breakup, _old);
+
+    void Swap(CommandContext ctx, MaskEffect? from, MaskEffect? to)
+    {
+        if (from != null)
+        {
+            effect.Breakup = null;
+            from.Parent = null;
+            ctx.Report(new NodeRemoved(from, effect, 0));
+        }
+        if (to == null) return;
+        effect.Breakup = to;
+        to.Parent = effect;
+        // A breakup of its own is not supported: one level only.
+        to.Breakup = null;
+        ctx.Report(new NodeAdded(to, effect, 0));
     }
 }
 

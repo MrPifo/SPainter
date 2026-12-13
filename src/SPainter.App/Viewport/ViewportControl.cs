@@ -344,6 +344,15 @@ public sealed partial class ViewportControl : Control, IShortcutHandler
         RequestFrame();
     }
 
+    /// <summary>Alt+Tab or a dialog during a drag: the release never comes, so the stroke ends here (one undo step) and orbiting stops.</summary>
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        base.OnPointerCaptureLost(e);
+        PaintCaptureLost();
+        _action = PointerAction.None;
+        _interacting = false;
+    }
+
     protected override void OnPointerExited(PointerEventArgs e)
     {
         base.OnPointerExited(e);

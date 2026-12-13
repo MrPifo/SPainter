@@ -117,8 +117,9 @@ public sealed unsafe partial class MaterialEngine : IPixelSurface
     uint _flagsUav, _hitsUav;
     int _flagsCapacity, _hitsCapacity;
 
-    /// <summary>Initial pixels for paint targets of a loaded project. Called once per target, when it is first needed.</summary>
+    /// <summary>Initial pixels for paint targets of a loaded project. Called once per target, when it is first needed; the engine keeps them from then on.</summary>
     public Func<EntityId, PaintBlob?>? PaintSource { get; set; }
+    readonly HashSet<EntityId> _paintAsked = [];
 
     public bool IsStroking => _stroke != null;
     public bool HasPaint(EntityId id) => _paint.ContainsKey(id);
@@ -127,8 +128,21 @@ public sealed unsafe partial class MaterialEngine : IPixelSurface
 
     static bool IsMaskTarget(Node n) => n is MaskEffect;
 
+    /// <summary>True when the target has pixels: painted already, or stored in the opened file (then uploaded now, at the stored size).</summary>
+    bool HasOrLoadsPaint(Node target)
+    {
+        if (_paint.ContainsKey(target.Id)) return true;
+        if (!_paintAsked.Add(target.Id) || PaintSource?.Invoke(target.Id) is not { } blob) return false;
+        var loaded = CreatePaint(blob.Size, IsMaskTarget(target), target.Name);
+        if (blob.Textures.Length != loaded.Textures.Length) { loaded.Dispose(); return false; }
+        for (var i = 0; i < blob.Textures.Length; i++) UploadTexture(loaded.Textures[i], blob.Textures[i]);
+        _paint[target.Id] = loaded;
+        return true;
+    }
+
     PaintTextures EnsurePaint(Node target, int size, ID3D12GraphicsCommandList4? openList = null)
     {
+        HasOrLoadsPaint(target);
         if (_paint.TryGetValue(target.Id, out var existing) && existing.Size == size) return existing;
         var isMask = IsMaskTarget(target);
         var created = CreatePaint(size, isMask, target.Name);
@@ -148,17 +162,6 @@ public sealed unsafe partial class MaterialEngine : IPixelSurface
                 }
             });
             existing.Dispose();
-        }
-        else if (PaintSource?.Invoke(target.Id) is { } blob && blob.Textures.Length == created.Textures.Length)
-        {
-            var temp = CreatePaint(blob.Size, isMask, "load");
-            for (var i = 0; i < blob.Textures.Length; i++) UploadTexture(temp.Textures[i], blob.Textures[i]);
-            if (blob.Size == size) { created.Dispose(); created = temp; }
-            else
-            {
-                _paint[target.Id] = temp;
-                return EnsurePaint(target, size, openList);
-            }
         }
         _paint[target.Id] = created;
         return created;
@@ -182,9 +185,9 @@ public sealed unsafe partial class MaterialEngine : IPixelSurface
     {
         void Visit(Layer l, int target)
         {
-            if (l is PaintLayer && (_paint.ContainsKey(l.Id) || PaintSource?.Invoke(l.Id) != null)) EnsurePaint(l, target);
+            if (l is PaintLayer && HasOrLoadsPaint(l)) EnsurePaint(l, target);
             foreach (var m in l.Masks)
-                if (m.Type.TypeId == "sp.mask.paint" && (_paint.ContainsKey(m.Id) || PaintSource?.Invoke(m.Id) != null)) EnsurePaint(m, target);
+                if (m.Type.TypeId == "sp.mask.paint" && HasOrLoadsPaint(m)) EnsurePaint(m, target);
             if (l is GroupLayer g) foreach (var c in g.Layers) Visit(c, target);
         }
         foreach (var l in set.Stack.Layers) Visit(l, size);
@@ -201,6 +204,7 @@ public sealed unsafe partial class MaterialEngine : IPixelSurface
         _gpu.Queue.Flush();
         foreach (var p in _paint.Values) p.Dispose();
         _paint.Clear();
+        _paintAsked.Clear();
         foreach (var s in _sets.Values) s.ForceComposite = true;
     }
 

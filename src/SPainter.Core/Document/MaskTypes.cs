@@ -14,6 +14,10 @@ public enum MaskCategory { Paint, Noise, Grunge, Scratches, Patterns, Images, Me
 public sealed record MaskType(string TypeId, string DisplayName, MaskKind Kind, MaskCategory Category, uint OpCode, ParameterSchema Schema, string Description)
 {
     public int OwnCount { get; init; }
+    /// <summary>A new effect of this type starts with a Perlin breakup at this scale (0 = none).</summary>
+    public float DefaultBreakupScale { get; init; }
+    /// <summary>Can shape the breakup of another generator: everything that needs neither painted pixels nor an anchor.</summary>
+    public bool CanBreakUp => Kind == MaskKind.Generator && Category is not (MaskCategory.Paint or MaskCategory.Hidden) && TypeId != "sp.mask.anchor";
     /// <summary>Blend of an added effect. The first entry of a mask stack always computes as Replace.</summary>
     public MaskBlend DefaultBlend => Category == MaskCategory.Paint ? MaskBlend.Max : Kind == MaskKind.Generator ? MaskBlend.Multiply : MaskBlend.Replace;
     /// <summary>Computed from surface positions alone, so it can be previewed and used as breakup.</summary>
@@ -25,11 +29,10 @@ public sealed record MaskType(string TypeId, string DisplayName, MaskKind Kind, 
 public static class MaskTypes
 {
     public const int MaxParams = 12;
-    public const string Invert = "invert", Contrast = "contrast", Balance = "balance", Breakup = "breakupAmount", BreakupType = "breakupType",
-        BreakupScale = "breakupScale", BreakupSeed = "breakupSeed", Warp = "warp", Rotation = "rotation", Stretch = "stretch", RotationAxis = "rotationAxis";
-    /// <summary>Ids of the shared settings that only affect the breakup noise.</summary>
-    public static readonly IReadOnlySet<string> BreakupIds = new HashSet<string> { Breakup, BreakupType, BreakupScale, BreakupSeed };
-    public static readonly IReadOnlySet<string> SharedIds = new HashSet<string> { Invert, Contrast, Balance, Breakup, BreakupType, BreakupScale, BreakupSeed, Warp, Rotation, Stretch, RotationAxis };
+    public const string Invert = "invert", Contrast = "contrast", Balance = "balance", Breakup = "breakupAmount", Warp = "warp", Rotation = "rotation", Stretch = "stretch", RotationAxis = "rotationAxis",
+        Mapping = "mapping";
+    public static readonly IReadOnlySet<string> SharedIds = new HashSet<string> { Invert, Contrast, Balance, Breakup, Warp, Rotation, Stretch, RotationAxis, Mapping };
+    public static readonly string[] Mappings = ["3D", "UV"];
     public static readonly string[] Axes = ["X", "Y", "Z"];
     public static readonly string[] Directions = ["+Y (top)", "-Y (bottom)", "+X", "-X", "+Z", "-Z"];
 
@@ -46,7 +49,7 @@ public static class MaskTypes
 
     sealed record Source(string Id, string Name, MaskCategory Category, uint OpCode, float Contrast, string Description, params ParameterDescriptor[] Own);
 
-    /// <summary>Position based generators. Slot 0 is the scale and slot 1 the seed of every one of them (breakup relies on it).</summary>
+    /// <summary>Position based generators. Slot 0 is the scale and slot 1 the seed of every one of them.</summary>
     static readonly Source[] Procedural =
     [
         new("sp.mask.noise", "Perlin", MaskCategory.Noise, 2, 0.4f, "Fractal Perlin noise, soft and even.", Scale(6), Seed(), Octaves(), Rough()),
@@ -79,23 +82,19 @@ public static class MaskTypes
         new("sp.mask.weave", "Weave", MaskCategory.Patterns, 107, 0, "Woven threads.", Scale(12), Seed(), F("gap", "Gap", 0.1f, 0, 0.6f, "Space between threads.")),
     ];
 
-    /// <summary>Names offered as breakup noise, in shader order of the registry.</summary>
-    public static readonly IReadOnlyList<string> BreakupTypes = Procedural.Select(s => s.Name).ToArray();
-
     /// <summary>The settings every generator carries. Transform settings only where the pattern is computed from positions or an image.</summary>
-    static List<ParameterDescriptor> Shared(MaskCategory category, bool invert, float contrast, float breakup, float breakupScale)
+    static List<ParameterDescriptor> Shared(MaskCategory category, bool invert, float contrast, float breakup)
     {
         var list = new List<ParameterDescriptor>
         {
             ParameterDescriptor.Bool(Invert, invert, "Swaps black and white.") with { DisplayName = "Invert" },
             F(Contrast, "Contrast", contrast, 0, 1, "Pushes values to black and white."),
             F(Balance, "Balance", 0, -1, 1, "Shifts the mask darker or brighter."),
-            F(Breakup, "Breakup", breakup, 0, 1, "Breaks the mask up with a second noise."),
-            C(BreakupType, "Breakup Type", BreakupTypes[0], BreakupTypes, "The noise used for the breakup."),
-            F(BreakupScale, "Breakup Scale", breakupScale, 0.1f, 100, "Scale of the breakup noise."),
-            I(BreakupSeed, "Breakup Seed", 0, 0, 9999, "Random seed of the breakup."),
+            F(Breakup, "Breakup", breakup, 0, 1, "Strength of the breakup generator."),
         };
         if (category is MaskCategory.Mesh or MaskCategory.Paint) return list;
+        // Images have their own projection setting.
+        if (category != MaskCategory.Images) list.Add(C(Mapping, "Mapping", "3D", Mappings, "3D: from the position, no seams. UV: along the UV layout (follows round parts, seams at island borders); scale counts per UV square."));
         list.Add(F(Warp, "Warp", 0, 0, 1, "Distorts the pattern."));
         list.Add(F(Rotation, "Rotation", 0, 0, 360, "Turns the pattern, in degrees."));
         list.Add(F(Stretch, "Stretch", 1, 0.1f, 10, "Stretches the pattern in one direction. 1 = none."));
@@ -104,7 +103,7 @@ public static class MaskTypes
     }
 
     static MaskType Generator(string id, string name, MaskCategory category, uint op, string description, ParameterDescriptor[] own, bool invert = false, float contrast = 0, float breakup = 0, float breakupScale = 12) =>
-        new(id, name, MaskKind.Generator, category, op, new([.. own, .. Shared(category, invert, contrast, breakup, breakupScale)]), description) { OwnCount = own.Length };
+        new(id, name, MaskKind.Generator, category, op, new([.. own, .. Shared(category, invert, contrast, breakup)]), description) { OwnCount = own.Length, DefaultBreakupScale = breakup > 0 ? breakupScale : 0 };
     static MaskType Plain(string id, string name, MaskKind kind, MaskCategory category, uint op, string description, params ParameterDescriptor[] own) =>
         new(id, name, kind, category, op, new(own), description) { OwnCount = own.Length };
 

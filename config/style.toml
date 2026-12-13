@@ -16,6 +16,7 @@ row           = 26                 # Mindesthöhe einer Listenzeile. 16 bis 48
 row-effect    = 20                 # Höhe einer Effektzeile im Layer-Panel. 16 bis 48
 progress      = 6                  # Dicke des Fortschrittsbalkens. 2 bis 24
 label-column  = 96                 # Breite der Beschriftung links vom Feld. 48 bis 240
+settings-label-column = 150       # Dasselbe im Settings-Fenster (längere Beschriftungen). 48 bis 240
 value-column  = 56                 # Breite des Zahlenfelds neben Reglern. 32 bis 160
 swatch        = 22                 # Farbfeld. 12 bis 48
 picker        = 170                # Durchmesser Farbring im Colorpicker. 120 bis 220

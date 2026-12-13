@@ -21,6 +21,41 @@ float3 Voronoi(float3 p, uint seed)
 
 float3 Bend(float3 q, uint seed) { return float3(Perlin(q, seed + 11), Perlin(q + 4.7, seed + 12), Perlin(q + 8.3, seed + 13)); }
 
+static float3 GenNormal = float3(0, 0, 1); // surface normal of the texel, set by the mask pass
+
+/// Thin runs that start at a random point and flow straight down the surface, narrower and fainter towards the end.
+/// Each cell holds at most one run; it is measured across the surface (horizontal tangent), so it bends with round shapes.
+float Drips(float3 q, uint seed, float density, float runLength)
+{
+    float3 n = GenNormal;
+    float side = 1 - smoothstep(0.55, 0.85, abs(n.y)); // walls only: no runs on tops or undersides
+    if (side <= 0) return 0;
+    float3 h = normalize(cross(float3(0, 1, 0), n) + 1e-5);
+    int3 i = (int3)floor(q);
+    float maxLen = 0.5 + runLength * 3.5;
+    float v = 0;
+    for (int y = 0; y <= 4; y++)
+    for (int z = -1; z <= 1; z++)
+    for (int x = -1; x <= 1; x++)
+    {
+        int3 c = i + int3(x, y, z);
+        uint hc = Hash3(c, seed);
+        if (Rand(hc) > density) continue;
+        float3 a = c + float3(Rand(Hash(hc + 1)), Rand(Hash(hc + 2)), Rand(Hash(hc + 3)));
+        float3 rel = q - a;
+        rel -= n * dot(rel, n);
+        float down = -rel.y, len = maxLen * (0.3 + 0.7 * Rand(Hash(hc + 4)));
+        if (down < -0.08 || down > len) continue;
+        float k = saturate(down / len);
+        float u = dot(rel, h) + Perlin(float3(down * 1.5, a.x, a.z), seed + 3) * 0.04;
+        float w = (0.02 + 0.04 * Rand(Hash(hc + 5))) * lerp(1, 0.45, k);
+        float d = length(float2(u, min(down, 0))); // round head where the run starts
+        float fade = pow(1 - k, 0.7) * (0.6 + 0.4 * Rand(Hash(hc + 6)));
+        v = max(v, (1 - smoothstep(w * 0.4, w, d)) * fade);
+    }
+    return v * side;
+}
+
 float Volume(uint op, float3 p, uint seed)
 {
     float3 q = p * Prm(0);
@@ -54,14 +89,7 @@ float Volume(uint op, float3 p, uint seed)
             float radius = Prm(3) * 0.75 * (0.35 + 0.65 * frac(v.z * 17.3));
             return 1 - smoothstep(radius * 0.6, radius, v.x + Perlin(q * 3, seed + 4) * 0.12);
         }
-        case 64: // drips: columns that start somewhere and fade out further down
-        {
-            float column = Perlin(float3(q.x, q.y * 0.04, q.z), seed) * 0.7 + Perlin(float3(q.x * 2.3, q.y * 0.08, q.z * 2.3), seed + 1) * 0.3;
-            float t = lerp(0.25, -0.22, Prm(2));
-            float streak = smoothstep(t, t + 0.12, column);
-            float run = frac(q.y * lerp(0.5, 0.08, Prm(3)) + Perlin(float3(q.x * 0.9, 0.3, q.z * 0.9), seed + 2) * 2.2);
-            return streak * smoothstep(1 - lerp(0.35, 1, Prm(3)), 1 - lerp(0.25, 0.4, Prm(3)), run);
-        }
+        case 64: return Drips(q, seed, Prm(2), Prm(3));
         default: // cracks
         {
             float3 r = q + Bend(q * 1.9, seed) * 0.45 + Bend(q * 6, seed + 3) * 0.08;

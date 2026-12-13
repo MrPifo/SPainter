@@ -17,24 +17,29 @@
         <ctl:AccentButton x:Name="LookButton" Size="Small" Icon="view" Content="Environment">
           <ctl:AccentButton.Flyout>
             <Flyout Placement="BottomEdgeAlignedLeft">
-              <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" Width="260">
-                <TextBlock Grid.Row="0" Text="Sky" Classes="muted" VerticalAlignment="Center" Margin="0,0,10,0" />
-                <ctl:AccentComboBox x:Name="EnvBox" Grid.Column="1" Size="Small" HorizontalAlignment="Stretch" />
-                <TextBlock Grid.Row="1" Text="Tonemapper" Classes="muted" VerticalAlignment="Center" Margin="0,0,10,0" />
-                <ctl:AccentComboBox x:Name="ToneBox" Grid.Row="1" Grid.Column="1" Size="Small" HorizontalAlignment="Stretch" Margin="0,6,0,0" />
-                <TextBlock Grid.Row="2" Text="Exposure" Classes="muted" VerticalAlignment="Center" Margin="0,0,10,0" />
-                <Slider x:Name="ExposureSlider" Grid.Row="2" Grid.Column="1" Minimum="-4" Maximum="4" Value="0" />
-                <TextBlock Grid.Row="3" Text="Sun power" Classes="muted" VerticalAlignment="Center" Margin="0,0,10,0" />
-                <Slider x:Name="SunSlider" Grid.Row="3" Grid.Column="1" Minimum="0" Maximum="8" Value="1.5" />
-                <TextBlock Grid.Row="4" Text="Sun turn" Classes="muted" VerticalAlignment="Center" Margin="0,0,10,0" />
-                <Slider x:Name="SunRotSlider" Grid.Row="4" Grid.Column="1" Minimum="0" Maximum="6.283" Value="0.9" />
-                <WrapPanel Grid.Row="5" Grid.ColumnSpan="2" ItemSpacing="4" LineSpacing="4" Margin="0,8,0,0">
-                  <ctl:AccentButton x:Name="SunToggle" Size="Small" IsToggle="True" IsChecked="True" Content="Sun" ToolTip.Tip="Sun light with ray-traced shadows" />
-                  <ctl:AccentButton x:Name="ShadowToggle" Size="Small" IsToggle="True" IsChecked="True" Content="Ground" ToolTip.Tip="Shadow catcher: shadow and contact darkening on an invisible ground" />
-                  <ctl:AccentButton x:Name="FxaaToggle" Size="Small" IsToggle="True" IsChecked="True" Content="FXAA" ToolTip.Tip="FXAA anti-aliasing on top of 4x MSAA" />
-                  <ctl:AccentButton x:Name="AoToggle" Size="Small" IsToggle="True" IsChecked="True" Content="AO" ToolTip.Tip="Baked mesh ambient occlusion in the viewport (export is not affected)" />
-                </WrapPanel>
-              </Grid>
+              <StackPanel Width="280">
+                <ctl:Section Title="Environment" StateKey="view.environment">
+                  <StackPanel>
+                    <ctl:ChoiceField x:Name="EnvBox" Label="Sky" />
+                    <ctl:ChoiceField x:Name="ToneBox" Label="Tonemapper" />
+                    <ctl:ParameterRow x:Name="ExposureRow" Label="Exposure" Minimum="-4" Maximum="4" />
+                  </StackPanel>
+                </ctl:Section>
+                <ctl:Section Title="Sun" StateKey="view.sun">
+                  <StackPanel>
+                    <ctl:ParameterRow x:Name="SunRow" Label="Power" Minimum="0" Maximum="8" />
+                    <ctl:ParameterRow x:Name="SunRotRow" Label="Angle" Minimum="0" Maximum="360" IsInteger="True" />
+                  </StackPanel>
+                </ctl:Section>
+                <ctl:Section Title="Show" StateKey="view.show">
+                  <WrapPanel ItemSpacing="4" LineSpacing="4">
+                    <ctl:AccentButton x:Name="SunToggle" Size="Small" IsToggle="True" IsChecked="True" Content="Sun" ToolTip.Tip="Sun light with ray-traced shadows" />
+                    <ctl:AccentButton x:Name="ShadowToggle" Size="Small" IsToggle="True" IsChecked="True" Content="Ground" ToolTip.Tip="Shadow catcher: shadow and contact darkening on an invisible ground" />
+                    <ctl:AccentButton x:Name="FxaaToggle" Size="Small" IsToggle="True" IsChecked="True" Content="FXAA" ToolTip.Tip="FXAA anti-aliasing on top of 4x MSAA" />
+                    <ctl:AccentButton x:Name="AoToggle" Size="Small" IsToggle="True" IsChecked="True" Content="AO" ToolTip.Tip="Baked mesh ambient occlusion in the viewport (export is not affected)" />
+                  </WrapPanel>
+                </ctl:Section>
+              </StackPanel>
             </Flyout>
           </ctl:AccentButton.Flyout>
         </ctl:AccentButton>

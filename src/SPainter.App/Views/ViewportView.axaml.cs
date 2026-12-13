@@ -35,8 +35,9 @@ public partial class ViewportView : UserControl
             Canvas.SetTop(BrushCursor, p.Y - radius);
         };
         AppServices.Environments.Changed += () => Dispatcher.UIThread.Post(FillEnvironments);
-        EnvBox.SelectionChanged += async (_, _) =>
+        EnvBox.PropertyChanged += async (_, change) =>
         {
+            if (change.Property != ChoiceField.SelectedItemProperty) return;
             if (EnvBox.SelectedItem is not EnvironmentEntry entry || AppServices.Gpu is not { } gpu) return;
             ViewportPrefs.Change(p => p.Environment = entry.Name);
             await gpu.SetEnvironmentAsync(entry);
@@ -49,7 +50,8 @@ public partial class ViewportView : UserControl
         Viewport.Edit(s => s.View = (ViewMode)ViewBox.SelectedIndex);
         ApplyPrefs(ViewportPrefs.Current);
         ViewportPrefs.Changed += () => ApplyLook(ViewportPrefs.Current);
-        ToneBox.SelectionChanged += (_, _) => ViewportPrefs.Change(p => p.Tonemapper = (string)ToneBox.SelectedItem!);
+        ViewportPrefs.ChangedOutside += () => ApplyPrefs(ViewportPrefs.Current);
+        ToneBox.PropertyChanged += (_, e) => { if (e.Property == ChoiceField.SelectedItemProperty && ToneBox.SelectedItem is string tone) ViewportPrefs.Change(p => p.Tonemapper = tone); };
         ViewBox.SelectionChanged += (_, _) => Viewport.Edit(s => s.View = Enum.Parse<ViewMode>((string)ViewBox.SelectedItem!));
         AppServices.ViewRequested += m => Dispatcher.UIThread.Post(() => ViewBox.SelectedItem = m.ToString());
         // During a bake the views follow the map that is baking, afterwards they return to what the user had chosen.
@@ -64,9 +66,9 @@ public partial class ViewportView : UserControl
             else if (beforeBake != null) { ViewBox.SelectedItem = beforeBake; beforeBake = null; }
         });
         AppServices.BakeProgressChanged += () => Dispatcher.UIThread.Post(ShowBakingMap);
-        ExposureSlider.ValueChanged += (_, e) => ViewportPrefs.Change(p => p.Exposure = (float)e.NewValue);
-        SunSlider.ValueChanged += (_, e) => ViewportPrefs.Change(p => p.SunIntensity = (float)e.NewValue);
-        SunRotSlider.ValueChanged += (_, e) => ViewportPrefs.Change(p => p.SunAzimuth = (float)e.NewValue);
+        Bind(ExposureRow, (p, v) => p.Exposure = (float)v);
+        Bind(SunRow, (p, v) => p.SunIntensity = (float)v);
+        Bind(SunRotRow, (p, v) => p.SunAzimuth = (float)double.DegreesToRadians(v));
         SunToggle.PropertyChanged += (_, e) => { if (e.Property == AccentButton.IsCheckedProperty) ViewportPrefs.Change(p => p.SunEnabled = SunToggle.IsChecked); };
         FxaaToggle.PropertyChanged += (_, e) => { if (e.Property == AccentButton.IsCheckedProperty) ViewportPrefs.Change(p => p.Fxaa = FxaaToggle.IsChecked); };
         AoToggle.PropertyChanged += (_, e) => { if (e.Property == AccentButton.IsCheckedProperty) ViewportPrefs.Change(p => p.AoEnabled = AoToggle.IsChecked); };
@@ -79,6 +81,8 @@ public partial class ViewportView : UserControl
         };
     }
 
+    static void Bind(ParameterRow row, Action<ViewportPrefs, double> set) =>
+        row.PropertyChanged += (_, e) => { if (e.Property == ParameterRow.ValueProperty) ViewportPrefs.Change(p => set(p, row.Value)); };
     static ViewMode ViewOf(MeshMap map) => map switch
     {
         MeshMap.Normal => ViewMode.BakedNormal, MeshMap.Height => ViewMode.BakedHeight, MeshMap.AmbientOcclusion => ViewMode.AmbientOcclusion,
@@ -90,10 +94,10 @@ public partial class ViewportView : UserControl
     {
         var tone = Enum.TryParse<Tonemapper>(p.Tonemapper, out var t) ? t : Tonemapper.Neutral;
         ToneBox.SelectedItem = tone.ToString();
-        ExposureSlider.Value = p.Exposure;
+        ExposureRow.Value = p.Exposure;
         SunToggle.IsChecked = p.SunEnabled;
-        SunSlider.Value = p.SunIntensity;
-        SunRotSlider.Value = p.SunAzimuth;
+        SunRow.Value = p.SunIntensity;
+        SunRotRow.Value = double.RadiansToDegrees(p.SunAzimuth);
         ShadowToggle.IsChecked = p.ShadowCatcher;
         AoToggle.IsChecked = p.AoEnabled;
         FxaaToggle.IsChecked = p.Fxaa;

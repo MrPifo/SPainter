@@ -38,7 +38,8 @@ public sealed class ModelData
     public required string SourcePath { get; init; }
     public required IReadOnlyList<MeshData> Parts { get; init; }
 
-    public IEnumerable<string> MaterialSlots => Parts.SelectMany(p => p.SubmeshesOrAll.Select(s => s.Material)).Distinct();
+    /// <summary>Slot names without case duplicates: texture sets, raster and viewport match slots ignoring case.</summary>
+    public IEnumerable<string> MaterialSlots => Parts.SelectMany(p => p.SubmeshesOrAll.Select(s => s.Material)).Distinct(StringComparer.OrdinalIgnoreCase);
 
     public (Vector3 Min, Vector3 Max) Bounds()
     {

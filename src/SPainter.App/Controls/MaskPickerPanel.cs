@@ -10,8 +10,8 @@ using SPainter.Core.Document;
 
 namespace SPainter.App.Controls;
 
-/// <summary>What the picker offers: a layer's generator, or an effect added on top (generators and filters).</summary>
-public enum MaskPickerMode { Generator, Effect }
+/// <summary>What the picker offers: a layer's generator, an effect added on top (generators and filters) or the breakup of a generator.</summary>
+public enum MaskPickerMode { Generator, Effect, Breakup }
 
 /// <summary>Popup to choose a mask type: categories on the left, search on top, preview tiles.</summary>
 public class MaskPickerPanel : DockPanel
@@ -30,7 +30,12 @@ public class MaskPickerPanel : DockPanel
     public MaskPickerPanel(MaskPickerMode mode, bool allowNone = false)
     {
         _allowNone = allowNone;
-        _types = [.. MaskTypes.All.Where(t => t.Category != MaskCategory.Hidden && (mode == MaskPickerMode.Effect || t.Kind == MaskKind.Generator))];
+        _types = [.. MaskTypes.All.Where(t => t.Category != MaskCategory.Hidden && mode switch
+        {
+            MaskPickerMode.Effect => true,
+            MaskPickerMode.Breakup => t.CanBreakUp,
+            _ => t.Kind == MaskKind.Generator,
+        })];
         Width = AppConfig.Style.Size.MaskPicker;
         Height = AppConfig.Style.Size.MaskPickerHeight;
         Margin = Thickness.Parse(AppConfig.Style.Space.Picker);
@@ -114,7 +119,7 @@ public class MaskPickerPanel : DockPanel
         var preview = new Border { Classes = { "maskPreview" }, Width = size, Height = size, Child = new Panel { Children = { icon, image } } };
         var name = new TextBlock { Text = type?.DisplayName ?? "None", MaxWidth = size, TextTrimming = TextTrimming.CharacterEllipsis, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 3, 0, 0) };
         var tile = new Button { Classes = { "tile" }, Content = new StackPanel { Children = { preview, name } } };
-        ToolTip.SetTip(tile, type == null ? "Remove the generator" : $"{type.DisplayName}: {type.Description}");
+        ToolTip.SetTip(tile, type == null ? "None" : $"{type.DisplayName}: {type.Description}");
         tile.Click += (_, _) => Picked?.Invoke(type);
         return tile;
     }

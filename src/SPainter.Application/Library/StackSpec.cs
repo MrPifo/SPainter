@@ -18,18 +18,48 @@ public static class StackSpec
 
     // ---------- Document -> spec ----------
 
-    public static JsonObject FromLayer(Layer l)
+    public static JsonObject FromLayer(Layer l) => FromLayer(l, null)!;
+
+    /// <param name="copyInstances">Set for specs that leave the project (smart materials): an instance becomes a copy of its source
+    /// with the instance's own name, opacity, blend and mask. Null without a source.</param>
+    static JsonObject? FromLayer(Layer l, HashSet<Layer>? copyInstances)
     {
-        var o = new JsonObject { ["name"] = l.Name, ["type"] = l switch { GroupLayer => "group", PaintLayer => "paint", InstanceLayer => "instance", _ => "fill" }, ["visible"] = l.Visible, ["opacity"] = l.Opacity, ["blend"] = l.Blend.ToString() };
-        if (l.IsAnchor) o["anchor"] = true;
+        if (copyInstances != null && l is InstanceLayer i)
+        {
+            if (Project.SetOf(l)?.Parent is not Project p || Instances.Find(p, i.SourceId) is not { } source || !copyInstances.Add(source)) return null;
+            var copy = FromLayer(source, copyInstances);
+            copyInstances.Remove(source);
+            if (copy == null) return null;
+            foreach (var key in new[] { "name", "visible", "opacity", "blend", "anchor", "masks" }) copy.Remove(key);
+            foreach (var (key, value) in Own(l)) copy[key] = value?.DeepClone();
+            return copy;
+        }
+        var o = new JsonObject { ["type"] = l switch { GroupLayer => "group", PaintLayer => "paint", InstanceLayer => "instance", _ => "fill" } };
+        foreach (var (key, value) in Own(l)) o[key] = value?.DeepClone();
         if (l is InstanceLayer inst) o["source"] = inst.SourceId.Short;
         if (l is IParameterOwner owner) o["parameters"] = Params(owner.Parameters);
+        if (l is GroupLayer g) o["layers"] = new JsonArray([.. g.Layers.Select(c => (JsonNode?)FromLayer(c, copyInstances)).OfType<JsonNode>()]);
+        return o;
+    }
+
+    /// <summary>What a layer has of its own, also as an instance: name, visibility, opacity, blend, anchor and mask.</summary>
+    static JsonObject Own(Layer l)
+    {
+        var o = new JsonObject { ["name"] = l.Name, ["visible"] = l.Visible, ["opacity"] = l.Opacity, ["blend"] = l.Blend.ToString() };
+        if (l.IsAnchor) o["anchor"] = true;
         if (l.Masks.Count > 0)
-            o["masks"] = new JsonArray([.. l.Masks.Select(m => (JsonNode)new JsonObject
-            {
-                ["type"] = m.Type.TypeId, ["name"] = m.Name, ["visible"] = m.Visible, ["opacity"] = m.Opacity, ["blend"] = m.Blend.ToString(), ["parameters"] = Params(m.Parameters, MaskTypes.SharedIds),
-            })]);
-        if (l is GroupLayer g) o["layers"] = new JsonArray([.. g.Layers.Select(c => (JsonNode)FromLayer(c))]);
+            o["masks"] = new JsonArray([.. l.Masks.Select(m => (JsonNode)MaskJson(m))]);
+        return o;
+    }
+
+    /// <summary>One mask effect. Generators always carry "breakup" (null = none), so the default breakup of a new effect does not come back.</summary>
+    static JsonObject MaskJson(MaskEffect m)
+    {
+        var o = new JsonObject
+        {
+            ["type"] = m.Type.TypeId, ["name"] = m.Name, ["visible"] = m.Visible, ["opacity"] = m.Opacity, ["blend"] = m.Blend.ToString(), ["parameters"] = Params(m.Parameters, MaskTypes.SharedIds),
+        };
+        if (m.Type.HasSharedBlock && m.Parent is not MaskEffect) o["breakup"] = m.Breakup == null ? null : MaskJson(m.Breakup);
         return o;
     }
 
@@ -79,7 +109,7 @@ public static class StackSpec
     {
         if (spec["name"] is JsonValue n && (string?)n is { } name && name != layer.Name) bus.Execute(LayerCommands.Rename(layer, name), origin);
         if (spec["visible"] is JsonValue v) bus.Execute(LayerCommands.SetVisible(layer, (bool)v), origin);
-        if (spec["opacity"] is JsonValue o) bus.Execute(LayerCommands.SetOpacity(layer, (float)(double)o), origin);
+        if (spec["opacity"] is JsonValue o) bus.Execute(LayerCommands.SetOpacity(layer, Num(o)), origin);
         if (spec["blend"] is JsonValue b) bus.Execute(LayerCommands.SetBlend(layer, ParseEnum<BlendMode>((string)b!, "blend mode")), origin);
         if (spec["anchor"] is JsonValue an) bus.Execute(LayerCommands.SetAnchor(layer, (bool)an), origin);
         if (spec["parameters"] is JsonObject p)
@@ -91,9 +121,7 @@ public static class StackSpec
 
     public static MaskEffect AddMask(CommandBus bus, Layer layer, JsonObject spec, CommandOrigin origin)
     {
-        var type = (string?)spec["type"] ?? throw new ParameterException("A mask effect needs a 'type', for example 'sp.mask.noise'.");
-        if (!type.Contains('.')) type = "sp.mask." + type;
-        var mask = MaskEffect.Create(type);
+        var mask = MaskEffect.Create(TypeId(spec));
         bus.Execute(new AddMaskCommand(layer, mask), origin);
         ApplyMask(bus, mask, spec, origin);
         return mask;
@@ -103,9 +131,33 @@ public static class StackSpec
     {
         if (spec["name"] is JsonValue n && (string?)n is { } name && name != mask.Name) bus.Execute(LayerCommands.Rename(mask, name), origin);
         if (spec["visible"] is JsonValue v) bus.Execute(LayerCommands.SetMaskVisible(mask, (bool)v), origin);
-        if (spec["opacity"] is JsonValue o) bus.Execute(LayerCommands.SetMaskOpacity(mask, (float)(double)o), origin);
+        if (spec["opacity"] is JsonValue o) bus.Execute(LayerCommands.SetMaskOpacity(mask, Num(o)), origin);
         if (spec["blend"] is JsonValue b) bus.Execute(LayerCommands.SetMaskBlend(mask, ParseEnum<MaskBlend>((string)b!, "mask blend")), origin);
         if (spec["parameters"] is JsonObject p) SetParameters(bus, mask, p, origin);
+        if (spec.ContainsKey("breakup")) ApplyBreakup(bus, mask, spec["breakup"], origin);
+    }
+
+    /// <summary>"breakup": null removes it; an object with another type replaces it, otherwise it changes the existing one.</summary>
+    static void ApplyBreakup(CommandBus bus, MaskEffect mask, JsonNode? node, CommandOrigin origin)
+    {
+        if (node == null) { if (mask.Breakup != null) bus.Execute(new SetBreakupCommand(mask, null), origin); return; }
+        var spec = node as JsonObject ?? throw new ParameterException("'breakup' must be a mask effect object or null.");
+        if (!mask.Type.HasSharedBlock || mask.Parent is MaskEffect) throw new ParameterException($"'{mask.Name}' takes no breakup.");
+        if (spec["type"] != null && mask.Breakup?.Type.TypeId != TypeId(spec))
+        {
+            var breakup = MaskEffect.Create(TypeId(spec));
+            if (!breakup.Type.CanBreakUp) throw new ParameterException($"'{breakup.Type.TypeId}' cannot be used as breakup.");
+            bus.Execute(new SetBreakupCommand(mask, breakup), origin);
+            // A breakup set on an effect without strength would be invisible.
+            if (mask.Parameters.GetFloat(MaskTypes.Breakup) <= 0) bus.Execute(new SetParameterCommand(mask, MaskTypes.Breakup, 1f), origin);
+        }
+        ApplyMask(bus, mask.Breakup ?? throw new ParameterException("A breakup needs a 'type', for example 'sp.mask.noise'."), spec, origin);
+    }
+
+    static string TypeId(JsonObject spec)
+    {
+        var type = (string?)spec["type"] ?? throw new ParameterException("A mask effect needs a 'type', for example 'sp.mask.noise'.");
+        return type.Contains('.') ? type : "sp.mask." + type;
     }
 
     public static void SetParameters(CommandBus bus, IParameterOwner owner, JsonObject values, CommandOrigin origin)
@@ -121,24 +173,31 @@ public static class StackSpec
     static object? ToValue(ParameterDescriptor d, JsonNode? node) => node switch
     {
         null => null,
-        JsonArray a when d.Type == ParameterType.Color => new ColorRgba((float)(double)a[0]!, (float)(double)a[1]!, (float)(double)a[2]!, a.Count > 3 ? (float)(double)a[3]! : 1),
+        JsonArray a when d.Type == ParameterType.Color => new ColorRgba(Num(a[0]!), Num(a[1]!), Num(a[2]!), a.Count > 3 ? Num(a[3]!) : 1),
         JsonValue v when v.TryGetValue<bool>(out var b) => b,
         JsonValue v when v.TryGetValue<double>(out var x) => x,
         JsonValue v when v.TryGetValue<string>(out var s) => s,
         _ => node.ToJsonString(),
     };
 
+    /// <summary>A number from parsed JSON (double) or from a spec built in memory (float, int).</summary>
+    static float Num(JsonNode n) => n.AsValue() is var v && v.TryGetValue<double>(out var d) ? (float)d : v.TryGetValue<float>(out var f) ? f : v.TryGetValue<int>(out var i) ? i
+        : throw new ParameterException($"Expected a number, got {n.ToJsonString()}.");
+
     static T ParseEnum<T>(string value, string what) where T : struct, Enum =>
         Enum.TryParse<T>(value, true, out var r) ? r : throw new ParameterException($"Unknown {what} '{value}'. Use one of: {string.Join(", ", Enum.GetNames<T>())}.");
 
     // ---------- Smart materials in the library ----------
+
+    /// <summary>Layers as they go into a smart material: instances become copies of their source (an applied material has no source to point to).</summary>
+    public static JsonArray SmartLayers(IEnumerable<Layer> layers) => new([.. layers.Select(l => (JsonNode?)FromLayer(l, [])).OfType<JsonNode>()]);
 
     /// <summary>Saves layers as a smart material: { name, description, layers: [...] }.</summary>
     public static string SaveSmartMaterial(string name, string description, IEnumerable<Layer> layers)
     {
         Directory.CreateDirectory(LibraryPaths.SmartMaterials);
         var file = Path.Combine(LibraryPaths.SmartMaterials, string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)) + ".json");
-        var o = new JsonObject { ["name"] = name, ["description"] = description, ["layers"] = new JsonArray([.. layers.Select(l => (JsonNode)FromLayer(l))]) };
+        var o = new JsonObject { ["name"] = name, ["description"] = description, ["layers"] = SmartLayers(layers) };
         File.WriteAllText(file, o.ToJsonString(Indented));
         return file;
     }
@@ -165,17 +224,25 @@ public static class StackSpec
     /// <summary>Saved materials outlive mask types and parameters: whatever no longer exists is left out instead of failing.</summary>
     static void DropOutdated(JsonArray layers)
     {
+        // Older versions saved instances, which have no source outside their project.
+        foreach (var instance in layers.OfType<JsonObject>().Where(l => (string?)l["type"] is "instance" or InstanceLayer.TypeIdValue).ToList()) layers.Remove(instance);
         foreach (var layer in layers.OfType<JsonObject>())
         {
             if (layer["layers"] is JsonArray children) DropOutdated(children);
             if (layer["masks"] is not JsonArray masks) continue;
             foreach (var mask in masks.OfType<JsonObject>().ToList())
-            {
-                var type = MaskTypes.All.FirstOrDefault(t => t.TypeId == (string?)mask["type"]);
-                if (type == null) { masks.Remove(mask); continue; }
-                if (mask["parameters"] is not JsonObject values) continue;
-                foreach (var id in values.Select(v => v.Key).Where(id => !type.Schema.Contains(id)).ToList()) values.Remove(id);
-            }
+                if (!DropOutdated(mask)) masks.Remove(mask);
         }
+    }
+
+    /// <summary>False if the mask type no longer exists.</summary>
+    static bool DropOutdated(JsonObject mask)
+    {
+        var type = MaskTypes.All.FirstOrDefault(t => t.TypeId == (string?)mask["type"]);
+        if (type == null) return false;
+        if (mask["breakup"] is JsonObject breakup && !DropOutdated(breakup)) mask.Remove("breakup");
+        if (mask["parameters"] is not JsonObject values) return true;
+        foreach (var id in values.Select(v => v.Key).Where(id => !type.Schema.Contains(id)).ToList()) values.Remove(id);
+        return true;
     }
 }

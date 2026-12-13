@@ -113,7 +113,7 @@
           <ColumnDefinition Width="Auto" />
           <ColumnDefinition Width="300" MinWidth="240" />
         </Grid.ColumnDefinitions>
-        <Border Classes="panel">
+        <Border x:Name="LeftPanel" Classes="panel">
           <Grid x:Name="LeftColumn">
             <Grid.RowDefinitions>
               <RowDefinition Height="*" MinHeight="160" />
@@ -130,7 +130,7 @@
         </Border>
         <GridSplitter Grid.Column="1" Width="2" ResizeDirection="Columns" VerticalAlignment="Stretch" DragCompleted="OnSplit" />
         <DockPanel Grid.Column="2">
-          <views:ToolBarView DockPanel.Dock="Top" DataContext="{Binding Brush}" />
+          <views:ToolBarView x:Name="Tools" DockPanel.Dock="Top" DataContext="{Binding Brush}" />
           <Grid x:Name="ViewSplit">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="*" MinWidth="200" />
@@ -143,7 +143,7 @@
           </Grid>
         </DockPanel>
         <GridSplitter Grid.Column="3" Width="2" ResizeDirection="Columns" VerticalAlignment="Stretch" DragCompleted="OnSplit" />
-        <Border Grid.Column="4" Classes="panel">
+        <Border x:Name="RightPanel" Grid.Column="4" Classes="panel">
           <DockPanel>
             <Border DockPanel.Dock="Top" Classes="panelHeader">
               <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
@@ -162,8 +162,8 @@
           </DockPanel>
         </Border>
       </Grid>
-      <!-- Shown while a bake runs: the work area is locked and dimmed, the card shows the progress. -->
-      <Border x:Name="BakeLock" Classes="lockOverlay" IsVisible="False">
+      <!-- Shown while a bake runs: panels are locked (the camera stays free), the card shows the progress. -->
+      <Border x:Name="BakeLock" IsVisible="False" IsHitTestVisible="False">
         <Border Classes="lockCard" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="24">
           <StackPanel Spacing="8">
             <Grid ColumnDefinitions="*,Auto">

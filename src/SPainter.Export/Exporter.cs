@@ -40,6 +40,8 @@ public sealed record ExportReport(int Written, int Skipped, TimeSpan Gpu, TimeSp
 /// </summary>
 public sealed class Exporter(MaterialEngine engine, ILogger log)
 {
+    /// <summary>The user's bit depth for all PNG maps, 0 = as the template says. TGA only holds 8 bit and stays.</summary>
+    public static int BitDepth { get; set; }
     public async Task<ExportReport> ExportAsync(Project project, ExportTemplate template, string folder, CancellationToken ct = default)
     {
         var total = Stopwatch.StartNew();
@@ -51,12 +53,14 @@ public sealed class Exporter(MaterialEngine engine, ILogger log)
         foreach (var set in project.ActiveSets)
         {
             ct.ThrowIfCancellationRequested();
+            using var full = engine.FullResolution(set); // the viewport may work on smaller maps
             var setName = Sanitize(set.Name);
             var manifestPath = Path.Combine(folder, $"{meshName}_{setName}.spainter.json");
             var previous = ReadManifest(manifestPath);
             var mapEntries = new List<ManifestMap>();
-            foreach (var spec in template.Maps)
+            foreach (var map in template.Maps)
             {
+                var spec = BitDepth != 0 && map.Format == ImageFormat.Png ? map with { BitDepth = BitDepth } : map;
                 if (spec.Optional && !UsesEmission(set)) continue;
                 var sw = Stopwatch.StartNew();
                 var rgba = engine.Pack(set, new ExportChannels(spec.Sources[0], spec.Sources[1], spec.Sources[2], spec.Sources[3]),

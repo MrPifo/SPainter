@@ -10,6 +10,8 @@ using SPainter.IO.Mesh;
 
 namespace SPainter.IO.ProjectFiles;
 
+/// <summary>Everything a save writes, detached from the document.</summary>
+public sealed record ProjectSnapshot(string Json, string MeshPath, string[] Textures, IReadOnlyCollection<PaintData> Paint, IReadOnlyCollection<BakeData> Bakes);
 /// <summary>Painted pixels of one paint layer (4 RGBA16F textures) or paint mask (1 R16F), tightly packed rows.</summary>
 public sealed record PaintData(Guid Target, int Size, bool IsMask, byte[][] Textures);
 
@@ -26,7 +28,13 @@ public static class ProjectFile
     public static void Save(Project project, string path) => Save(project, path, []);
 
     public static void Save(Project project, string path, IReadOnlyCollection<PaintData> paint, IReadOnlyCollection<BakeData>? bakes = null)
+        => Write(Snapshot(project, paint, bakes), path);
+    /// <summary>Takes what a save needs from the document (on its owner thread). <see cref="Write"/> may then run on any thread.</summary>
+    public static ProjectSnapshot Snapshot(Project project, IReadOnlyCollection<PaintData> paint, IReadOnlyCollection<BakeData>? bakes = null)
+        => new(DocumentJson.Write(project), project.Mesh.SourcePath, [.. TexturePaths(project)], paint, bakes ?? []);
+    public static void Write(ProjectSnapshot snapshot, string path)
     {
+        Parallel.ForEach(snapshot.Bakes, b => _ = b.Maps);
         var tmp = path + ".tmp";
         if (File.Exists(tmp)) File.Delete(tmp);
         using (var db = Open(tmp))
@@ -36,32 +44,31 @@ public static class ProjectFile
             Exec(db, "CREATE TABLE mesh(id INTEGER PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL, hash TEXT NOT NULL, data BLOB NOT NULL)");
             Exec(db, "CREATE TABLE resources(path TEXT PRIMARY KEY, hash TEXT NOT NULL, name TEXT NOT NULL, data BLOB NOT NULL)");
             Exec(db, "CREATE TABLE paint(target TEXT NOT NULL, texture INTEGER NOT NULL, size INTEGER NOT NULL, mask INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(target, texture))");
-            Exec(db, "CREATE TABLE bake(set_name TEXT PRIMARY KEY, size INTEGER NOT NULL, gain REAL NOT NULL, settings TEXT NOT NULL)");
-            Exec(db, "CREATE TABLE bake_map(set_name TEXT NOT NULL, map INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(set_name, map))");
+            Exec(db, "CREATE TABLE bake_ref(set_name TEXT PRIMARY KEY, size INTEGER NOT NULL, gain REAL NOT NULL, settings TEXT NOT NULL, id TEXT NOT NULL)");
             using var tx = db.BeginTransaction();
             Exec(db, "INSERT INTO meta VALUES('schema', $v)", ("$v", SchemaVersion.ToString()));
             Exec(db, "INSERT INTO meta VALUES('app', $v)", ("$v", "SPainter " + typeof(ProjectFile).Assembly.GetName().Version?.ToString(3)));
             Exec(db, "INSERT INTO meta VALUES('saved', $v)", ("$v", DateTime.UtcNow.ToString("O")));
-            Exec(db, "INSERT INTO document VALUES(1, $v)", ("$v", DocumentJson.Write(project)));
-            var src = project.Mesh.SourcePath;
+            Exec(db, "INSERT INTO document VALUES(1, $v)", ("$v", snapshot.Json));
+            var src = snapshot.MeshPath;
             if (src.Length > 0 && File.Exists(src))
             {
                 var data = File.ReadAllBytes(src);
                 Exec(db, "INSERT INTO mesh VALUES(1, $n, $p, $h, $d)", ("$n", Path.GetFileName(src)), ("$p", src), ("$h", Hash(data)), ("$d", data));
             }
             // Images used by fill layers and masks travel with the project (hash-deduplicated by path).
-            foreach (var file in TexturePaths(project).Where(File.Exists))
+            foreach (var file in snapshot.Textures.Where(File.Exists))
             {
                 var data = File.ReadAllBytes(file);
                 Exec(db, "INSERT INTO resources VALUES($p, $h, $n, $d)", ("$p", file), ("$h", Hash(data)), ("$n", Path.GetFileName(file)), ("$d", data));
             }
-            foreach (var p in paint)
+            foreach (var p in snapshot.Paint)
                 for (var i = 0; i < p.Textures.Length; i++)
                     Exec(db, "INSERT INTO paint VALUES($t, $i, $s, $m, $d)", ("$t", p.Target.ToString()), ("$i", i), ("$s", p.Size), ("$m", p.IsMask ? 1 : 0), ("$d", Compress(p.Textures[i])));
-            foreach (var b in bakes ?? [])
+            foreach (var b in snapshot.Bakes)
             {
-                Exec(db, "INSERT INTO bake VALUES($n, $s, $g, $j)", ("$n", b.Set), ("$s", b.Size), ("$g", b.CurvatureGain), ("$j", b.Settings));
-                for (var i = 0; i < b.Maps.Length; i++) Exec(db, "INSERT INTO bake_map VALUES($n, $i, $d)", ("$n", b.Set), ("$i", i), ("$d", b.Maps[i]));
+                BakeCache.Write(b);
+                Exec(db, "INSERT INTO bake_ref VALUES($n, $s, $g, $j, $i)", ("$n", b.Set), ("$s", b.Size), ("$g", b.CurvatureGain), ("$j", b.Settings), ("$i", b.Id.ToString()));
             }
             tx.Commit();
         }
@@ -115,25 +122,20 @@ public static class ProjectFile
         return (project, paint);
     }
 
-    /// <summary>The baked mesh maps of the file (none for files saved before they were stored).</summary>
+    /// <summary>The baked mesh maps the file refers to. Maps that are not in the <see cref="BakeCache"/> come back empty.</summary>
     public static List<BakeData> LoadBakes(string path)
     {
         var bakes = new List<BakeData>();
         using (var db = Open(path, readOnly: true))
         {
-            if (Scalar(db, "SELECT name FROM sqlite_master WHERE type='table' AND name='bake'") == null) return bakes;
+            if (Scalar(db, "SELECT name FROM sqlite_master WHERE type='table' AND name='bake_ref'") == null) return bakes;
             using var cmd = db.CreateCommand();
-            cmd.CommandText = "SELECT set_name, size, gain, settings FROM bake";
+            cmd.CommandText = "SELECT set_name, size, gain, settings, id FROM bake_ref";
             using var r = cmd.ExecuteReader();
             while (r.Read())
             {
-                using var mc = db.CreateCommand();
-                mc.CommandText = "SELECT data FROM bake_map WHERE set_name=$n ORDER BY map";
-                mc.Parameters.AddWithValue("$n", r.GetString(0));
-                using var mr = mc.ExecuteReader();
-                var maps = new List<byte[]>();
-                while (mr.Read()) maps.Add((byte[])mr["data"]);
-                bakes.Add(new BakeData(r.GetString(0), r.GetInt32(1), r.GetFloat(2), r.GetString(3), [.. maps]));
+                var id = Guid.Parse(r.GetString(4));
+                bakes.Add(new BakeData(r.GetString(0), r.GetInt32(1), r.GetFloat(2), r.GetString(3), BakeCache.Read(id)) { Id = id });
             }
         }
         SqliteConnection.ClearAllPools();
@@ -246,17 +248,24 @@ public static class DocumentJson
         var o = new JsonObject
         {
             ["id"] = l.Id.Value.ToString(), ["type"] = l.TypeId, ["name"] = l.Name, ["visible"] = l.Visible, ["anchor"] = l.IsAnchor, ["opacity"] = l.Opacity, ["blend"] = l.Blend.ToString(),
-            ["masks"] = new JsonArray([.. l.Masks.Select(m => (JsonNode)new JsonObject
-            {
-                ["id"] = m.Id.Value.ToString(), ["type"] = m.Type.TypeId, ["name"] = m.Name, ["visible"] = m.Visible, ["opacity"] = m.Opacity, ["blend"] = m.Blend.ToString(),
-                ["parameters"] = Params(m.Parameters),
-            })]),
+            ["masks"] = new JsonArray([.. l.Masks.Select(m => (JsonNode)Mask(m))]),
         };
         if (l is IParameterOwner owner) o["parameters"] = Params(owner.Parameters);
         if (l is GroupLayer g) o["layers"] = Layers(g);
         if (l is InstanceLayer inst) o["source"] = inst.SourceId.Value.ToString();
         return (JsonNode)o;
     })]);
+
+    static JsonObject Mask(MaskEffect m)
+    {
+        var o = new JsonObject
+        {
+            ["id"] = m.Id.Value.ToString(), ["type"] = m.Type.TypeId, ["name"] = m.Name, ["visible"] = m.Visible, ["opacity"] = m.Opacity, ["blend"] = m.Blend.ToString(),
+            ["parameters"] = Params(m.Parameters),
+        };
+        if (m.Breakup != null) o["breakup"] = Mask(m.Breakup);
+        return o;
+    }
 
     static JsonObject Params(ParameterBag bag)
     {
@@ -323,22 +332,26 @@ public static class DocumentJson
             layer.Blend = ReadEnum(n["blend"], layer.Blend, $"Layer '{layer.Name}'", warnings);
             if (layer is IParameterOwner owner) ReadParams(n["parameters"]?.AsObject(), owner.Parameters, $"Layer '{layer.Name}'", warnings);
             foreach (var m in n["masks"]!.AsArray())
-            {
-                var maskType = (string)m!["type"]!;
-                if (!MaskTypes.All.Any(t => t.TypeId == maskType)) { warnings.Add($"Layer '{layer.Name}': unknown mask effect '{maskType}' was skipped."); continue; }
-                var mask = MaskEffect.Create(maskType);
-                if (Guid.TryParse((string?)m["id"], out var mid)) mask.Id = new EntityId(mid);
-                mask.Name = (string)m["name"]!;
-                mask.Visible = (bool)m["visible"]!;
-                mask.Opacity = (float)m["opacity"]!;
-                mask.Blend = ReadEnum(m["blend"], mask.Blend, $"Mask '{mask.Name}'", warnings);
-                mask.Parent = layer;
-                ReadParams(m["parameters"]?.AsObject(), mask.Parameters, $"Mask '{mask.Name}'", warnings);
-                layer.Masks.Add(mask);
-            }
+                if (ReadMask(m!, layer, layer.Name, warnings) is { } mask) layer.Masks.Add(mask);
             if (layer is GroupLayer g) ReadLayers(n["layers"]!.AsArray(), g, g, warnings);
             container.Layers.Add(layer);
         }
+    }
+
+    static MaskEffect? ReadMask(JsonNode m, Node parent, string layerName, ICollection<string> warnings)
+    {
+        var maskType = (string)m["type"]!;
+        if (!MaskTypes.All.Any(t => t.TypeId == maskType)) { warnings.Add($"Layer '{layerName}': unknown mask effect '{maskType}' was skipped."); return null; }
+        var mask = MaskEffect.Create(maskType);
+        if (Guid.TryParse((string?)m["id"], out var mid)) mask.Id = new EntityId(mid);
+        mask.Name = (string)m["name"]!;
+        mask.Visible = (bool)m["visible"]!;
+        mask.Opacity = (float)m["opacity"]!;
+        mask.Blend = ReadEnum(m["blend"], mask.Blend, $"Mask '{mask.Name}'", warnings);
+        mask.Parent = parent;
+        ReadParams(m["parameters"]?.AsObject(), mask.Parameters, $"Mask '{mask.Name}'", warnings);
+        mask.Breakup = m["breakup"] is JsonObject b ? ReadMask(b, mask, layerName, warnings) : null;
+        return mask;
     }
 
     static T ReadEnum<T>(JsonNode? node, T fallback, string owner, ICollection<string> warnings) where T : struct, Enum

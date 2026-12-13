@@ -4,6 +4,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using SPainter.App.Controls;
 using SPainter.App.Services;
+using SPainter.Core.Config;
 
 namespace SPainter.App.Dialogs;
 
@@ -13,9 +14,22 @@ public partial class SettingsDialog : Window
     readonly Dictionary<string, ShortcutField> _keys = [];
     readonly Dictionary<string, AccentButton> _resets = [];
 
+    static readonly (string Text, int Bits)[] PreviewChoices = [("Set resolution", 0), ("4096", 4096), ("2048", 2048)];
+    static readonly (string Text, int Bits)[] ExportChoices = [("From template", 0), ("8 bit", 8), ("16 bit", 16)];
+    static readonly (string Text, int Bits)[] ColorChoices = [("Default", 0), ("8 bit", 8), ("16 bit", 16)];
+    static readonly (string Text, int Bits)[] MonoChoices = [("Default", 0), ("4 bit", 4), ("8 bit", 8), ("16 bit", 16)];
+
+    static void Fill(ChoiceField box, (string Text, int Bits)[] choices, int bits)
+    {
+        box.ItemsSource = choices.Select(c => c.Text).ToList();
+        box.SelectedItem = choices.FirstOrDefault(c => c.Bits == bits).Text ?? choices[0].Text;
+    }
+    static int Chosen(ChoiceField box, (string Text, int Bits)[] choices) => choices.FirstOrDefault(c => c.Text == box.SelectedItem as string).Bits;
+
     public SettingsDialog()
     {
         InitializeComponent();
+        Resources["ColumnLabel"] = new GridLength(AppConfig.Style.Size.SettingsLabelColumn);
         foreach (var group in Shortcuts.All.GroupBy(a => a.Category))
         {
             var rows = new StackPanel();
@@ -23,6 +37,18 @@ public partial class SettingsDialog : Window
             Rows.Children.Add(new Section { Title = group.Key, StateKey = "shortcuts." + group.Key, Content = rows });
         }
         UpdateResetAll();
+        UpdateCacheSize();
+        Fill(PreviewBox, PreviewChoices, AppState.Current.PreviewSize);
+        Fill(ExportBitsBox, ExportChoices, AppState.Current.ExportBits);
+        Fill(ColorBitsBox, ColorChoices, AppState.Current.CacheColorBits);
+        Fill(MonoBitsBox, MonoChoices, AppState.Current.CacheMonoBits);
+    }
+
+    void UpdateCacheSize() => CacheSize.Text = $"Cache: {(AppServices.CacheBytes + 524_287) >> 20} MB";
+    void OnClearCache(object? s, RoutedEventArgs e)
+    {
+        AppServices.ClearCache();
+        UpdateCacheSize();
     }
 
     /// <summary>Label, the field that listens for the new keys, and reset (only when changed).</summary>
@@ -66,6 +92,15 @@ public partial class SettingsDialog : Window
     void OnOk(object? s, RoutedEventArgs e)
     {
         Shortcuts.Save(_keys.ToDictionary(kv => kv.Key, kv => kv.Value.Gesture));
+        AppState.Change(s =>
+        {
+            s.PreviewSize = Chosen(PreviewBox, PreviewChoices);
+            s.ExportBits = Chosen(ExportBitsBox, ExportChoices);
+            s.CacheColorBits = Chosen(ColorBitsBox, ColorChoices);
+            s.CacheMonoBits = Chosen(MonoBitsBox, MonoChoices);
+        });
+        SPainter.Export.Exporter.BitDepth = AppState.Current.ExportBits;
+        AppServices.ApplyPreviewSize();
         Close(true);
     }
 

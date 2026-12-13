@@ -19,6 +19,23 @@
           <StackPanel x:Name="Rows" Margin="16,8,18,12" />
         </ScrollViewer>
       </TabItem>
+      <TabItem Header="Textures">
+        <StackPanel Margin="16,12,18,12" Spacing="8">
+          <ctl:ChoiceField x:Name="PreviewBox" Label="Viewport" Tip="Largest map size while you work; the export uses the set resolution. Sets with paint layers stay full size. Bake again after raising it for full mesh map detail." />
+          <ctl:ChoiceField x:Name="ExportBitsBox" Label="Export" Tip="Bit depth of all exported PNG maps. TGA maps are always 8 bit." />
+          <ctl:ChoiceField x:Name="ColorBitsBox" Label="Cached Normals" Tip="Normal and bent normal in the bake cache. Applies to the next bake." />
+          <ctl:ChoiceField x:Name="MonoBitsBox" Label="Cached Grayscale" Tip="Height, AO, curvature and thickness in the bake cache. Applies to the next bake." />
+        </StackPanel>
+      </TabItem>
+      <TabItem Header="Storage">
+        <StackPanel Margin="16,12,18,12" Spacing="8">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <TextBlock x:Name="CacheSize" VerticalAlignment="Center" />
+            <ctl:InfoTip Text="Baked mesh maps and thumbnails. Cleared maps have to be baked again (F2)." />
+          </StackPanel>
+          <ctl:AccentButton Content="Clear Cache" Icon="trash" HorizontalAlignment="Left" Click="OnClearCache" />
+        </StackPanel>
+      </TabItem>
     </TabControl>
   </DockPanel>
 </Window>

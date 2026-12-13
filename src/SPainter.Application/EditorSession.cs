@@ -24,14 +24,17 @@ public sealed class EditorSession : IDisposable
     /// <summary>Where the brush paints: the selected paint mask, else the selected paint layer, else null.</summary>
     public Core.Document.Node? PaintTarget => ActiveMask is { Type.TypeId: "sp.mask.paint" } m && m.Parent == ActiveLayer ? m : ActiveLayer as PaintLayer;
     /// <summary>Painted pixels of the opened file, consumed by the GPU paint store.</summary>
-    public IReadOnlyDictionary<Guid, PaintData> LoadedPaint { get; private set; } = new Dictionary<Guid, PaintData>();
+    public IReadOnlyDictionary<Guid, PaintData> LoadedPaint => _loadedPaint;
+    readonly Dictionary<Guid, PaintData> _loadedPaint = [];
+    /// <summary>Hands the pixels of a target to the GPU paint store, which owns them from then on (no second copy in RAM).</summary>
+    public PaintData? TakePaint(Guid target) => _loadedPaint.Remove(target, out var p) ? p : null;
     /// <summary>Supplies painted pixels when saving. Set by the app (GPU readback).</summary>
     public Func<IEnumerable<PaintData>>? PaintProvider { get; set; }
     readonly Dictionary<string, BakeData> _loadedBake = [];
     /// <summary>Stored mesh maps of the opened file that the GPU has not taken yet (by texture set name).</summary>
     public IReadOnlyDictionary<string, BakeData> LoadedBake => _loadedBake;
     public Func<IEnumerable<BakeData>>? BakeProvider { get; set; }
-    public BakeData? TakeBake(string set, int size) => _loadedBake.TryGetValue(set, out var b) && b.Size == size && _loadedBake.Remove(set) ? b : null;
+    public BakeData? TakeBake(string set) => _loadedBake.TryGetValue(set, out var b) && b.Maps.Length > 0 && _loadedBake.Remove(set) ? b : null;
     /// <summary>Something outside the command bus changed what the file would contain (a bake).</summary>
     public void MarkDirty()
     {
@@ -80,27 +83,66 @@ public sealed class EditorSession : IDisposable
     /// <summary>Creates the session for a project read with <see cref="Read"/>. On the UI thread.</summary>
     public static EditorSession FromLoaded(string path, LoadedProject loaded, ILogger? log = null)
     {
-        var session = new EditorSession(loaded.Project, log) { FilePath = path, LoadedPaint = loaded.Paint };
+        var session = new EditorSession(loaded.Project, log) { FilePath = path };
+        foreach (var (target, paint) in loaded.Paint) session._loadedPaint[target] = paint;
         foreach (var b in loaded.Bakes) session._loadedBake[b.Set] = b;
         foreach (var w in loaded.Warnings) session._log.LogWarning("Loading {Path}: {Warning}", path, w);
         return session;
     }
 
-    /// <summary>Saves to <paramref name="path"/> (or the current file). The project takes the file name.</summary>
+    /// <summary>Saves to <paramref name="path"/> (or the current file) and waits for it. The project takes the file name.</summary>
     public void Save(string? path = null)
+    {
+        var (write, sw) = BeginSave(path);
+        write.GetAwaiter().GetResult();
+        EndSave(sw);
+    }
+    /// <summary>Same, but only the snapshot runs on the caller's thread (UI); packing and writing run in the background.</summary>
+    public async Task SaveAsync(string? path = null)
+    {
+        Status?.Invoke("Saving…");
+        var (write, sw) = BeginSave(path);
+        try { await write; }
+        catch { MarkDirty(); throw; }
+        EndSave(sw);
+    }
+    (Task Write, System.Diagnostics.Stopwatch Time) BeginSave(string? path)
     {
         path ??= FilePath ?? throw new InvalidOperationException("No file name yet. Use Save As.");
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        ProjectFile.Save(Project, path, CollectPaint(), CollectBakes());
+        var write = Queue(ProjectFile.Snapshot(Project, CollectPaint(), CollectBakes()), path);
+        _log.LogInformation("Saving {Path}: {Ms:0} ms on the UI thread", path, sw.Elapsed.TotalMilliseconds);
         FilePath = path;
+        // Changes made while the file is written mark the project dirty again.
         IsDirty = false;
-        _log.LogInformation("Saved {Path} in {Ms:0} ms", path, sw.Elapsed.TotalMilliseconds);
-        Status?.Invoke($"Saved {System.IO.Path.GetFileName(path)}");
         FileStateChanged?.Invoke();
+        return (write, sw);
     }
-
-    /// <summary>Writes a recovery copy without changing the file name or the dirty flag.</summary>
-    public void SaveRecoveryCopy(string path) => ProjectFile.Save(Project, path, CollectPaint(), CollectBakes());
+    void EndSave(System.Diagnostics.Stopwatch sw)
+    {
+        _log.LogInformation("Saved {Path} in {Ms:0} ms", FilePath, sw.Elapsed.TotalMilliseconds);
+        Status?.Invoke($"Saved {System.IO.Path.GetFileName(FilePath)}");
+        Saved?.Invoke();
+    }
+    /// <summary>For a recovered project: it belongs to the file it was copied from (null: never saved) and counts as unsaved.</summary>
+    public void RestoreFile(string? file) { FilePath = file; MarkDirty(); FileStateChanged?.Invoke(); }
+    /// <summary>Writes a recovery copy in the background, without changing the file name or the dirty flag.</summary>
+    public async Task SaveRecoveryCopyAsync(string path)
+    {
+        await Queue(ProjectFile.Snapshot(Project, CollectPaint(), CollectBakes()), path);
+        Saved?.Invoke();
+    }
+    /// <summary>All writes of this process, one after the other. Wait for it before the process ends.</summary>
+    public static Task PendingWrites { get; private set; } = Task.CompletedTask;
+    static Task Queue(ProjectSnapshot snapshot, string path)
+    {
+        var write = PendingWrites.ContinueWith(_ => ProjectFile.Write(snapshot, path), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+        // A failed write must not fail the wait of the next one.
+        PendingWrites = write.ContinueWith(_ => { }, TaskScheduler.Default);
+        return write;
+    }
+    /// <summary>A save or recovery copy was written (it read back all paint and maps).</summary>
+    public event Action? Saved;
     List<BakeData> CollectBakes() => (BakeProvider?.Invoke() ?? _loadedBake.Values).ToList();
 
     /// <summary>Painted pixels of all paint targets still in the document.</summary>
@@ -150,7 +192,8 @@ public sealed class EditorSession : IDisposable
                     SelectTextureSet(Project.ActiveSets.First());
                 WatchMesh();
             }
-            else if (c is NodeRemoved r && (r.Node == ActiveLayer || r.Node == ActiveLayer?.Parent)) Select(LastLayer());
+            // Also when a group further up went away: the layer still has its parent, but is no longer in the document.
+            else if (c is NodeRemoved { Node: Layer } && ActiveLayer != null && !InDocument(ActiveLayer)) Select(LastLayer());
             else if (c is NodeRemoved rm && rm.Node == ActiveMask) SelectMask(null);
             else if (c is NodeAdded { Node: Layer l } && set.Kind != ChangeKind.Undo) Select(l);
             else if (c is NodeAdded { Node: MaskEffect { Type.TypeId: "sp.mask.paint" } pm } && set.Kind != ChangeKind.Undo) SelectMask(pm);
@@ -158,6 +201,13 @@ public sealed class EditorSession : IDisposable
     }
 
     Layer? LastLayer() => ActiveTextureSet.Stack.Layers.LastOrDefault();
+    bool InDocument(Layer layer)
+    {
+        Core.Document.Node n = layer;
+        for (; n.Parent is { } parent; n = parent)
+            if (parent is ILayerContainer c && !c.Layers.Contains(n)) return false;
+        return n == Project;
+    }
 
     // ---------- Mesh import ----------
 

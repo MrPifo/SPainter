@@ -36,6 +36,27 @@ void Basis(float3 n, out float3 t, out float3 b)
     b = cross(n, t);
 }
 
+/// Closest hit with its interpolated (smooth) vertex normal, turned to face against the ray.
+bool TraceSurface(RaytracingAccelerationStructure tlas, StructuredBuffer<uint2> table, float3 o, float3 d, float tmax, out float t, out float3 n, out uint inst)
+{
+    t = -1; n = -d; inst = 0;
+    RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
+    RayDesc ray; ray.Origin = o; ray.Direction = d; ray.TMin = 0; ray.TMax = tmax;
+    q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFF, ray);
+    q.Proceed();
+    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return false;
+    inst = q.CommittedInstanceIndex();
+    uint prim = q.CommittedPrimitiveIndex();
+    float2 b = q.CommittedTriangleBarycentrics();
+    StructuredBuffer<Vertex> vb = ResourceDescriptorHeap[table[inst].x];
+    StructuredBuffer<uint> ib = ResourceDescriptorHeap[table[inst].y];
+    Vertex v0 = vb[ib[prim * 3]], v1 = vb[ib[prim * 3 + 1]], v2 = vb[ib[prim * 3 + 2]];
+    n = normalize(v0.Normal * (1 - b.x - b.y) + v1.Normal * b.x + v2.Normal * b.y);
+    if (dot(n, d) > 0) n = -n;
+    t = q.CommittedRayT();
+    return true;
+}
+
 float3 IdColor(uint id)
 {
     uint h = Hash(id * 2654435761u + 17u);
@@ -72,26 +93,15 @@ void CSBakeHigh(uint3 id : SV_DispatchThreadID)
     float height = 0;
     bool hit = false;
     {
-        RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
-        RayDesc ray; ray.Origin = P + N * H.Front; ray.Direction = -N; ray.TMin = 0; ray.TMax = H.Front + H.Rear;
-        q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFF, ray);
-        q.Proceed();
-        if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+        float t;
+        hit = TraceSurface(tlas, table, P + N * H.Front, -N, H.Front + H.Rear, t, hitNormal, inst);
+        if (hit)
         {
-            hit = true;
-            inst = q.CommittedInstanceIndex();
-            uint prim = q.CommittedPrimitiveIndex();
-            float2 b = q.CommittedTriangleBarycentrics();
-            StructuredBuffer<Vertex> vb = ResourceDescriptorHeap[table[inst].x];
-            StructuredBuffer<uint> ib = ResourceDescriptorHeap[table[inst].y];
-            Vertex v0 = vb[ib[prim * 3]], v1 = vb[ib[prim * 3 + 1]], v2 = vb[ib[prim * 3 + 2]];
-            hitNormal = normalize(v0.Normal * (1 - b.x - b.y) + v1.Normal * b.x + v2.Normal * b.y);
-            if (dot(hitNormal, N) < 0) hitNormal = -hitNormal;
-            float t = q.CommittedRayT();
-            S = ray.Origin + ray.Direction * t;
+            S = P + N * (H.Front - t);
             SN = hitNormal;
             height = clamp((H.Front - t) / max(max(H.Front, H.Rear), 1e-6), -1, 1);
         }
+        else hitNormal = N;
     }
 
     // Low poly tangent frame (OpenGL, like the rest of SPainter).
@@ -116,16 +126,19 @@ void CSBakeHigh(uint3 id : SV_DispatchThreadID)
     uint rng = Hash(px.x * 7919u + px.y * 104729u + H.Seed);
     if (H.Mode == ModeCurvature)
     {
+        // Probe a small circle around S and read the smooth normal there: tilting away from S = convex, towards S = concave.
+        // Smooth normals hide the facets of low-poly round shapes; real edges (bevels, hard edges, falling off) still count.
         const uint Dirs = 12;
-        float hsum = 0;
+        float ksum = 0;
         for (uint k = 0; k < Dirs; k++)
         {
             float a = (k + Rand(rng)) * (2 * PI / Dirs);
-            float3 q = S + (T2 * cos(a) + B2 * sin(a)) * H.CurvRadius + SN * H.CurvRadius;
-            float t = Trace(tlas, q, -SN, 0, H.CurvRadius * 2, false);
-            hsum += t < 0 ? -1 : (H.CurvRadius - t) / H.CurvRadius;
+            float3 dir = T2 * cos(a) + B2 * sin(a);
+            float t; float3 n; uint pi;
+            bool on = TraceSurface(tlas, table, S + dir * H.CurvRadius + SN * H.CurvRadius, -SN, H.CurvRadius * 2, t, n, pi);
+            ksum += on ? clamp(dot(n, dir), -1, 1) : 1;
         }
-        bakeOut[px] = float2(bakeOut[px].x, saturate(0.5 - 0.5 * hsum / Dirs)); // keeps the AO baked before
+        bakeOut[px] = float2(bakeOut[px].x, saturate(0.5 + 0.5 * ksum / Dirs)); // keeps the AO baked before
         return;
     }
     bool uniformAo = (H.Flags & 1) != 0;

@@ -21,9 +21,8 @@ start-zoom            = 0.9        # 1 = das UV-Quadrat füllt die Höhe. 0.1 bi
 wireframe-max-triangles = 60000    # Darüber kein Drahtgitter in der 2D-Ansicht. 0 bis 10000000
 
 [bake]
-map-pause-ms  = 100                # Pause zwischen zwei Maps. 0 bis 5000
 hint-delay-ms = 400                # Verzögerung, bis der Bake-Hinweis neu geprüft wird. 50 bis 5000
-# Genauigkeit der Baked Maps in der .spt: weniger Bit = kleinere Datei
+# Genauigkeit der Baked Maps im App-Cache: weniger Bit = kleinere Datei
 stored-color-bits = 8      # Normal, Bent Normal: 8 oder 16
 stored-mono-bits  = 8      # Height, AO, Curvature, Thickness: 4, 8 oder 16
 

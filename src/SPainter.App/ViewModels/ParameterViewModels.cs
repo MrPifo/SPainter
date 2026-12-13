@@ -248,6 +248,42 @@ public sealed partial class GeneratorViewModel : PropertyRowViewModel
     }
 }
 
+/// <summary>The breakup field: chooses the generator that shapes the breakup of a mask effect.</summary>
+public sealed partial class BreakupViewModel : PropertyRowViewModel
+{
+    readonly EditorSession _session;
+    readonly MaskEffect _effect;
+    [ObservableProperty] public partial string Title { get; set; } = "";
+    [ObservableProperty] public partial string Detail { get; set; } = "";
+    [ObservableProperty] public partial string Icon { get; set; } = "";
+    [ObservableProperty] public partial Avalonia.Media.IImage? Preview { get; set; }
+
+    public BreakupViewModel(EditorSession session, MaskEffect effect)
+    {
+        _session = session; _effect = effect;
+        Sync();
+    }
+
+    public override void Sync()
+    {
+        var breakup = _effect.Breakup;
+        Title = breakup?.Name ?? "No breakup";
+        Detail = breakup == null ? "Click to choose" : MaskPickerPanel.CategoryName(breakup.Type.Category);
+        Icon = MaskPickerPanel.IconFor(breakup?.Type);
+        Preview = breakup == null ? null : Services.MaskPreviews.Get(breakup.Type, breakup.Parameters);
+    }
+
+    [RelayCommand]
+    void Pick(MaskType? type)
+    {
+        if (_effect.Breakup?.Type == type) return;
+        using var _ = _session.Bus.BeginGroup("Set Breakup");
+        _session.Bus.Execute(new SetBreakupCommand(_effect, type == null ? null : MaskEffect.Create(type.TypeId)));
+        // A new breakup without strength would be invisible.
+        if (type != null && _effect.Parameters.GetFloat(MaskTypes.Breakup) <= 0) _session.Bus.Execute(new SetParameterCommand(_effect, MaskTypes.Breakup, 1f));
+    }
+}
+
 /// <summary>Adds a generator or filter on top of the mask stack.</summary>
 public sealed partial class AddEffectViewModel(EditorSession session, Layer layer) : PropertyRowViewModel
 {

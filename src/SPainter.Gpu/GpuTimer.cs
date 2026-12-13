@@ -60,11 +60,13 @@ public sealed unsafe class GpuTimer : IDisposable
     void Collect()
     {
         if (_pendingFence == 0 || !_queue.IsDone(_pendingFence)) return;
-        ulong* t;
+        _pendingFence = 0;
+        ulong* t = null;
         _readback.Map(0, null, (void**)&t);
+        // Null after a removed device: keep the old values, the real error surfaces at the next GPU call.
+        if (t == null) return;
         for (var i = 0; i < _pendingNames.Count; i++) _last[_pendingNames[i]] = (t[i * 2 + 1] - t[i * 2]) * 1000.0 / _freq;
         _readback.Unmap(0);
-        _pendingFence = 0;
     }
 
     public void Dispose() { _readback.Dispose(); _heap.Dispose(); }

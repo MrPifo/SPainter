@@ -21,15 +21,38 @@ public class ProjectFileTests
         bus.Execute(new AddMaskCommand(layer, MaskEffect.Create("sp.mask.invert")));
         var json = JsonNode.Parse(DocumentJson.Write(project))!;
         var masks = json["textureSets"]![0]!["layers"]![0]!["masks"]!.AsArray();
-        masks[0]!["parameters"]!["breakupType"] = "Gone";
+        masks[0]!["parameters"]!["rotationAxis"] = "Gone";
         masks[1]!["type"] = "sp.mask.gone";
 
         var warnings = new List<string>();
         var loaded = DocumentJson.Read(json.ToJsonString(), warnings);
 
         var mask = Assert.Single(loaded.TextureSets[0].Stack.Layers[0].Masks);
-        Assert.Equal("Perlin", mask.Parameters.Get<string>("breakupType"));
+        Assert.Equal("Y", mask.Parameters.Get<string>("rotationAxis"));
         Assert.Equal(2, warnings.Count);
+    }
+
+    [Fact]
+    public void SaveLoad_KeepsBreakupGenerator()
+    {
+        var project = Project.CreateDefault();
+        var bus = new CommandBus(project);
+        var layer = project.TextureSets[0].Stack.Layers[0];
+        var wear = MaskEffect.Create("sp.mask.edgeWear");
+        bus.Execute(new AddMaskCommand(layer, wear));
+        var cells = MaskEffect.Create("sp.mask.cells");
+        bus.Execute(new SetBreakupCommand(wear, cells));
+        bus.Execute(new SetParameterCommand(cells, "scale", 33f));
+        var dirt = MaskEffect.Create("sp.mask.dirt");
+        bus.Execute(new AddMaskCommand(layer, dirt));
+        bus.Execute(new SetBreakupCommand(dirt, null));
+
+        var masks = DocumentJson.Read(DocumentJson.Write(project)).TextureSets[0].Stack.Layers[0].Masks;
+
+        Assert.Equal("sp.mask.cells", masks[0].Breakup!.Type.TypeId);
+        Assert.Equal(33f, masks[0].Breakup!.Parameters.GetFloat("scale"));
+        Assert.Same(masks[0], masks[0].Breakup!.Parent);
+        Assert.Null(masks[1].Breakup);
     }
 
     [Fact]

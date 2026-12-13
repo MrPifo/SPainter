@@ -77,7 +77,11 @@ public sealed class Project : Node
         foreach (var l in c.Layers)
         {
             yield return l;
-            foreach (var m in l.Masks) yield return m;
+            foreach (var m in l.Masks)
+            {
+                yield return m;
+                if (m.Breakup != null) yield return m.Breakup;
+            }
             if (l is GroupLayer g) foreach (var n in LayerTree(g)) yield return n;
         }
     }
@@ -195,7 +199,7 @@ public sealed class FillLayer : Layer, IParameterOwner
         ParameterDescriptor.Float("metallic", 0f, 0, 1, "Metalness. 0 = dielectric, 1 = metal.") with { DisplayName = "Metallic" },
         ParameterDescriptor.Float("specular", 0.5f, 0, 1, "Specular level (F0 scale for dielectrics). 0.5 = 4%.") with { DisplayName = "Specular" },
         ParameterDescriptor.Float("ao", 1f, 0, 1, "Ambient occlusion.") with { DisplayName = "AO" },
-        ParameterDescriptor.Float("height", 0f, -1, 1, "Height offset. Turned into normal detail.") with { DisplayName = "Height" },
+        ParameterDescriptor.Float("height", 0f, -1, 1, "Height offset: 1 = 0.4% of the model size, paint chips need about -0.3. Turned into normal detail.") with { DisplayName = "Height" },
         ParameterDescriptor.Color("emission", ColorRgba.Black, "Emission color.") with { DisplayName = "Emission" },
         ParameterDescriptor.Float("opacityValue", 1f, 0, 1, "Opacity (alpha) the layer writes when the Opacity channel is on.") with { DisplayName = "Opacity Value" },
         ParameterDescriptor.Texture("baseColorMap", "Base color image (sRGB). Multiplies the base color.") with { DisplayName = "Color Map" },
@@ -278,6 +282,8 @@ public sealed class MaskEffect : Node, IParameterOwner
     public bool Visible { get; internal set; } = true;
     public float Opacity { get; internal set; } = 1f;
     public MaskBlend Blend { get; internal set; }
+    /// <summary>Generator that shapes the breakup of this effect, with all its own settings. Its strength is <see cref="MaskTypes.Breakup"/> of this effect.</summary>
+    public MaskEffect? Breakup { get; internal set; }
     public string DisplayName => Name;
 
     MaskEffect(MaskType type)
@@ -288,5 +294,12 @@ public sealed class MaskEffect : Node, IParameterOwner
         Blend = type.DefaultBlend;
     }
 
-    public static MaskEffect Create(string typeId) => new(MaskTypes.Get(typeId));
+    public static MaskEffect Create(string typeId)
+    {
+        var effect = new MaskEffect(MaskTypes.Get(typeId));
+        if (effect.Type.DefaultBreakupScale <= 0) return effect;
+        effect.Breakup = new MaskEffect(MaskTypes.Get("sp.mask.noise")) { Parent = effect };
+        effect.Breakup.Parameters.Set("scale", effect.Type.DefaultBreakupScale);
+        return effect;
+    }
 }

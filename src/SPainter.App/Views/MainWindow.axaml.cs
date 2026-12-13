@@ -137,13 +137,13 @@ public partial class MainWindow : Window, IShortcutHandler
 
     void OnBakeOptions(object? s, RoutedEventArgs e) => BakePanel.ShowFor(this, Session.Project.Bake);
 
-    /// <summary>Locks the work area while a bake runs and shows the progress. Esc cancels (no button).</summary>
+    /// <summary>Locks everything but the views while a bake runs and shows the progress. Esc cancels (no button).</summary>
     void WireBakeProcess()
     {
         AppServices.BakeActiveChanged += active => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
             BakeLock.IsVisible = active;
-            WorkArea.IsEnabled = StatusBar.IsEnabled = MenuBar.IsEnabled = !active;
+            LeftPanel.IsEnabled = RightPanel.IsEnabled = Tools.IsEnabled = StatusBar.IsEnabled = MenuBar.IsEnabled = !active;
             if (active) UpdateBakeProgress();
             RefreshBakeHint();
         });
@@ -179,7 +179,8 @@ public partial class MainWindow : Window, IShortcutHandler
     void RefreshStatusBar()
     {
         var res = Session.ActiveTextureSet.Resolution;
-        ResolutionText.Text = $"{res} x {res}";
+        var shown = AppServices.Gpu?.Engine.SizeOf(Session.ActiveTextureSet) ?? res;
+        ResolutionText.Text = shown < res ? $"{res} x {res} (view {shown})" : $"{res} x {res}";
         if (AppServices.Viewport is not { } view) return;
         VramText.Text = $"VRAM {view.VramMb():0} MB";
         FpsText.Text = $"{view.Fps()} fps";
@@ -267,6 +268,7 @@ public partial class MainWindow : Window, IShortcutHandler
             var cache = Path.Combine(AppServices.DataDir, "meshes");
             var loaded = await Task.Run(() => EditorSession.Read(path, cache));
             var session = EditorSession.FromLoaded(path, loaded, AppServices.Log<EditorSession>()); // the command bus must be created on the UI thread
+            if (recovery) session.RestoreFile(AppServices.RecoveryOrigin);
             AppServices.ReplaceSession(session);
             Vm!.Status = recovery ? "Recovered unsaved work. Save it to keep it." : $"Opened {Path.GetFileName(path)}";
             if (loaded.Warnings.Count > 0) ToastHost.Show($"Parts of the file could not be read ({loaded.Warnings.Count}). Details in the log.", ToastKind.Error);
@@ -291,7 +293,7 @@ public partial class MainWindow : Window, IShortcutHandler
             path = file?.TryGetLocalPath();
             if (path == null) return false;
         }
-        try { Session.Save(path); ToastHost.Show($"Saved {Path.GetFileName(path)}"); return true; }
+        try { await Session.SaveAsync(path); ToastHost.Show($"Saved {Path.GetFileName(path)}"); return true; }
         catch (Exception e)
         {
             AppServices.Log<MainWindow>().LogError(e, "Save failed: {Path}", path);
@@ -305,11 +307,14 @@ public partial class MainWindow : Window, IShortcutHandler
         if (!AppServices.CrashRecoveryAvailable || System.Environment.GetEnvironmentVariable("SPAINTER_MESH") != null) return;
         var r = await ConfirmDialog.AskAsync(this, "Recover unsaved work?", "SPainter did not close normally last time. A recovery copy of your work exists.", "Recover", "Discard", cancel: false);
         if (r == ConfirmResult.Primary) await OpenPathAsync(AppServices.RecoveryFile, recovery: true);
+        else AppServices.DeleteRecovery();
     }
 
     protected override async void OnClosing(WindowClosingEventArgs e)
     {
         base.OnClosing(e);
+        // A save that is still running finishes first; if it fails, the project is dirty again and asks below.
+        if (!EditorSession.PendingWrites.IsCompleted) { e.Cancel = true; await EditorSession.PendingWrites; Close(); return; }
         if (_closingConfirmed || !Session.IsDirty) { SaveState(); return; }
         e.Cancel = true;
         if (await ConfirmDiscardAsync()) { _closingConfirmed = true; Close(); }
@@ -401,5 +406,6 @@ public partial class MainWindow : Window, IShortcutHandler
             AppServices.Log<MainWindow>().LogError(e, "Export failed");
             Vm!.Status = $"Export failed: {e.Message}";
         }
+        AppServices.TrimMemory();
     }
 }

@@ -36,13 +36,18 @@ public class BakeStoreTests
     }
 
     [Fact]
-    public void ProjectFile_RoundTripsBakedMaps()
+    public void ProjectFile_KeepsBakedMapsInTheCache()
     {
         var path = Path.Combine(Directory.CreateTempSubdirectory("spt-bake").FullName, "a.spt");
+        BakeCache.Folder = Path.Combine(Path.GetDirectoryName(path)!, "cache");
         var bake = new BakeData("Default", Size, 2.5f, "{}", BakeCodec.Encode(Size, Maps(), 8, 8));
         ProjectFile.Save(Project.CreateDefault(), path, [], [bake]);
         var loaded = Assert.Single(ProjectFile.LoadBakes(path));
         Assert.Equal((bake.Set, bake.Size, bake.CurvatureGain), (loaded.Set, loaded.Size, loaded.CurvatureGain));
         Assert.Equal(bake.Maps, loaded.Maps);
+        BakeCache.Clear();
+        var missing = Assert.Single(ProjectFile.LoadBakes(path));
+        Assert.Equal(bake.Id, missing.Id);
+        Assert.Empty(missing.Maps);
     }
 }
