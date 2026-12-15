@@ -33,6 +33,7 @@ float Projected(float3 p, float3 n)
 [RootSignature(SP_RS)] [numthreads(8, 8, 1)]
 void CSMaskGen(uint3 id : SV_DispatchThreadID)
 {
+    id.xy += RegionOrigin;
     if (id.x >= M.Size || id.y >= M.Size) return;
     RWTexture2D<float> dst = ResourceDescriptorHeap[M.Dst];
     Texture2D<float4> posMap = ResourceDescriptorHeap[M.Pos];

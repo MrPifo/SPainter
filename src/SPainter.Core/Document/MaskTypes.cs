@@ -125,7 +125,12 @@ public static class MaskTypes
             F("sharpness", "Sharpness", 0.5f, 0, 1, "Hardness of the dirt border."),
             F("aoInfluence", "AO Influence", 0.6f, 0, 1, "Share of ambient occlusion versus cavities."),
         ], breakup: 0.4f, breakupScale: 10),
-        Generator("sp.mask.ao", "Ambient Occlusion", MaskCategory.Mesh, 6, "The baked ambient occlusion. Inverted by default: white = occluded corners.", [], invert: true, contrast: 0.3f),
+        Generator("sp.mask.ao", "Ambient Occlusion", MaskCategory.Mesh, 6, "The baked ambient occlusion. Inverted by default: white = occluded corners.",
+        [
+            F("intensity", "Intensity", 0, -1, 1, "Weakens or strengthens the occlusion."),
+            F("cavity", "Cavities", 0, 0, 1, "Adds the concave edges from the curvature bake, for fine gaps."),
+            F("bottom", "Ground Shade", 0, 0, 1, "Darkens the lower half of the model."),
+        ], invert: true, contrast: 0.3f),
         Generator("sp.mask.curvature", "Curvature", MaskCategory.Mesh, 7, "The baked curvature. White = convex, black = concave, gray = flat.", [], contrast: 0.5f),
         Generator("sp.mask.gradient", "Position Gradient", MaskCategory.Mesh, 8, "Ramp along a world axis inside the model bounds.",
         [

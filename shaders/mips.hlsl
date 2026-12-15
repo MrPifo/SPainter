@@ -10,6 +10,7 @@ ConstantBuffer<MipConstants> M : register(b0);
 [RootSignature(SP_RS)] [numthreads(8, 8, 1)]
 void CSCoverage(uint3 id : SV_DispatchThreadID)
 {
+    id.xy += RegionOrigin;
     if (id.x >= M.Weights || id.y >= M.Weights) return; // Weights = size here
     Texture2D<float4> pos = ResourceDescriptorHeap[M.Src];
     RWTexture2D<float> cov = ResourceDescriptorHeap[M.Dst];
@@ -19,6 +20,7 @@ void CSCoverage(uint3 id : SV_DispatchThreadID)
 [RootSignature(SP_RS)] [numthreads(8, 8, 1)]
 void CSMipDown(uint3 id : SV_DispatchThreadID)
 {
+    id.xy += RegionOrigin;
     if (id.x >= M.DstSize || id.y >= M.DstSize) return;
     RWTexture2D<float4> src = ResourceDescriptorHeap[M.Src];
     RWTexture2D<float4> dst = ResourceDescriptorHeap[M.Dst];

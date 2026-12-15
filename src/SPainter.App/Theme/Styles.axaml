@@ -185,7 +185,7 @@
             <Setter Property="RenderTransform" Value="translate(0px, -4px)" />
         </Style>
         <!-- Start state of the flyout/menu open animation (see DropdownMotion): hidden from the first frame. -->
-        <Style Selector="FlyoutPresenter, ui|FAMenuFlyoutPresenter, ContextMenu">
+        <Style Selector="FlyoutPresenter, MenuFlyoutPresenter, ui|FAMenuFlyoutPresenter, ContextMenu">
             <Setter Property="Opacity" Value="0" />
             <Setter Property="RenderTransform" Value="translate(0px, -4px)" />
         </Style>
@@ -230,6 +230,9 @@
             <Setter Property="Margin" Value="0" />
             <Setter Property="FontSize" Value="{DynamicResource FontMenu}" />
             <Setter Property="MinHeight" Value="{DynamicResource SizeItem}" />
+        </Style>
+        <Style Selector="MenuItem.danger">
+            <Setter Property="Foreground" Value="{DynamicResource StatusErrorBrush}" />
         </Style>
         <!-- Tooltips: same dark surface as the dropdowns, rounded, roomy, and a short fade plus 3px rise when they open. -->
         <Style Selector="ToolTip">
@@ -323,6 +326,10 @@
     <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
     <Setter Property="BorderThickness" Value="1" />
   </Style>
+  <!-- Cards beside the tool palette keep one gap between them. -->
+  <Style Selector="Border.overlayCard.joined">
+    <Setter Property="Margin" Value="0,10,8,0" />
+  </Style>
 
   <!-- Progress bar: slim accent bar on a dark track. -->
   <Style Selector="ProgressBar">
@@ -356,6 +363,111 @@
     <Setter Property="StrokeDashArray" Value="3,2" />
   </Style>
 
+  <Style Selector="Line.gizmo">
+    <Setter Property="Stroke" Value="{DynamicResource TextStrongBrush}" />
+    <Setter Property="StrokeThickness" Value="1" />
+  </Style>
+  <Style Selector="Polyline.selection">
+    <Setter Property="Stroke" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="StrokeThickness" Value="2" />
+  </Style>
+  <Style Selector="Polyline.projector">
+    <Setter Property="Stroke" Value="{DynamicResource TextStrongBrush}" />
+    <Setter Property="StrokeThickness" Value="1" />
+    <Setter Property="StrokeDashArray" Value="4,3" />
+    <Setter Property="Opacity" Value="0.6" />
+  </Style>
+  <Style Selector="Ellipse.tiltHandle">
+    <Setter Property="Width" Value="14" />
+    <Setter Property="Height" Value="14" />
+    <Setter Property="Fill" Value="Transparent" />
+    <Setter Property="Stroke" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="StrokeThickness" Value="3" />
+  </Style>
+  <Style Selector="Polygon.gizmoTip">
+    <Setter Property="Fill" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="Stroke" Value="{DynamicResource TextStrongBrush}" />
+    <Setter Property="StrokeThickness" Value="1" />
+  </Style>
+  <Style Selector="Ellipse.gizmoHandle">
+    <Setter Property="Width" Value="12" />
+    <Setter Property="Height" Value="12" />
+    <Setter Property="Fill" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="Stroke" Value="{DynamicResource TextStrongBrush}" />
+    <Setter Property="StrokeThickness" Value="1.5" />
+  </Style>
+
+  <!-- Start screen -->
+  <Style Selector="Border.loadingShade">
+    <Setter Property="Background" Value="{DynamicResource OverlayBrush}" />
+  </Style>
+  <Style Selector="Border.startScreen">
+    <Setter Property="Background" Value="{DynamicResource SurfaceWindowBrush}" />
+  </Style>
+  <Style Selector="Border.startSide">
+    <Setter Property="Width" Value="{DynamicResource SizeStartSide}" />
+    <Setter Property="Padding" Value="20" />
+    <Setter Property="Background" Value="{DynamicResource SurfacePanelBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource SeparatorBrush}" />
+    <Setter Property="BorderThickness" Value="1,0,0,0" />
+  </Style>
+  <Style Selector="TextBlock.startTitle">
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource TextStrongBrush}" />
+  </Style>
+  <Style Selector="Grid.infoRow">
+    <Setter Property="MinHeight" Value="{DynamicResource SizeRow}" />
+  </Style>
+  <Style Selector="Grid.infoRow > TextBlock">
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Grid.infoRow > TextBlock.muted">
+    <Setter Property="Width" Value="{DynamicResource SizeLabelColumn}" />
+  </Style>
+  <Style Selector="Border.projectCard">
+    <Setter Property="Width" Value="{DynamicResource SizeProjectTile}" />
+    <Setter Property="Margin" Value="4" />
+    <Setter Property="Padding" Value="8" />
+    <Setter Property="Background" Value="{DynamicResource SurfacePanelBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource RadiusControl}" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Border.projectCard:pointerover">
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderHoverBrush}" />
+  </Style>
+  <Style Selector="Border.projectCard.selected">
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrightBrush}" />
+  </Style>
+  <Style Selector="Border.projectRow">
+    <Setter Property="Padding" Value="6,4" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="{DynamicResource DividerBrush}" />
+    <Setter Property="BorderThickness" Value="2,0,0,1" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Border.projectRow:pointerover">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHoverBrush}" />
+  </Style>
+  <Style Selector="Border.projectRow.selected">
+    <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+  </Style>
+  <Style Selector="Border.projectPicture">
+    <Setter Property="Height" Value="180" />
+    <Setter Property="ClipToBounds" Value="True" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+    <Setter Property="CornerRadius" Value="{DynamicResource RadiusControl}" />
+  </Style>
+  <Style Selector="Border.projectPicture.large">
+    <Setter Property="Height" Value="225" />
+    <Setter Property="Margin" Value="0,0,0,8" />
+  </Style>
+  <Style Selector="Border.projectPicture.small">
+    <Setter Property="Width" Value="48" />
+    <Setter Property="Height" Value="36" />
+  </Style>
   <!-- Shelf tiles -->
   <Style Selector="StackPanel.shelfItem">
     <Setter Property="Width" Value="{DynamicResource SizeTile}" />
@@ -485,6 +597,14 @@
   <Style Selector="ListBoxItem:selected:pointerover /template/ ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource SurfaceSelectedBrush}" />
   </Style>
+  <Style Selector="ListBox.rows.single ListBoxItem:selected /template/ :is(Control)#SelectionIndicator">
+    <Setter Property="Opacity" Value="0" />
+  </Style>
+  <Style Selector="ListBox.rows.single ListBoxItem:selected /template/ ContentPresenter, ListBox.rows.single ListBoxItem:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="{DynamicResource DividerBrush}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+  </Style>
   <Style Selector="ListBox.tiles ListBoxItem /template/ ContentPresenter">
     <Setter Property="Padding" Value="0" />
     <Setter Property="BorderThickness" Value="0,0,0,2" />
@@ -537,6 +657,91 @@
     <Setter Property="Foreground" Value="{DynamicResource TextStrongBrush}" />
     <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
+  <!-- Window areas (Controls/AreaHost): header with the view choice, a corner to split or join, draggable borders. -->
+  <Style Selector="Border.area">
+    <Setter Property="Background" Value="{DynamicResource SurfacePanelBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource SeparatorBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="ClipToBounds" Value="True" />
+  </Style>
+  <Style Selector="Border.areaHeader">
+    <Setter Property="Background" Value="{DynamicResource SurfaceHeaderBrush}" />
+    <Setter Property="Padding" Value="4,2" />
+  </Style>
+  <Style Selector="Thumb.areaCorner">
+    <Setter Property="Width" Value="14" />
+    <Setter Property="Height" Value="14" />
+    <Setter Property="Cursor" Value="Cross" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Background="Transparent">
+          <Path Data="M 3,13 L 13,3 M 8,13 L 13,8" Stroke="{DynamicResource TextMutedBrush}" StrokeThickness="1.5" />
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <!-- Joined toggle buttons (Controls/SegmentPanel). -->
+  <Style Selector="Border.segments">
+    <Setter Property="Background" Value="{DynamicResource BorderControlBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderControlBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="ClipToBounds" Value="True" />
+  </Style>
+  <Style Selector="Border.segments ctl|AccentButton">
+    <Setter Property="Group" Value="Middle" />
+    <Setter Property="RenderTransform" Value="scale(1)" />
+  </Style>
+  <!-- Sliders answer the mouse: the handle grows and takes the accent. -->
+  <Style Selector="Slider /template/ Thumb">
+    <Setter Property="Background" Value="{DynamicResource SliderHandleBrush}" />
+    <Setter Property="RenderTransform" Value="scale(1)" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <TransformOperationsTransition Property="RenderTransform" Duration="{DynamicResource MotionHoverMs}" />
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="Slider:pointerover /template/ Thumb">
+    <Setter Property="Background" Value="{DynamicResource AccentLightBrush}" />
+    <Setter Property="RenderTransform" Value="scale(1.3)" />
+  </Style>
+  <Style Selector="Slider:pointerover /template/ RepeatButton#PART_DecreaseButton">
+    <Setter Property="Background" Value="{DynamicResource AccentLineBrush}" />
+  </Style>
+  <Style Selector="ctl|AccentComboBox.flat">
+    <!-- No "Transparent": it is white at alpha 0 and flashes while fading. -->
+    <Setter Property="Background" Value="{DynamicResource SurfaceHeaderBrush}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="Border.areaMark">
+    <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+    <Setter Property="Opacity" Value="0.45" />
+  </Style>
+  <Style Selector="Thumb.areaBorderV, Thumb.areaBorderH">
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Background="Transparent">
+          <Border Name="PART_Grip" Background="{DynamicResource SeparatorBrush}" CornerRadius="2" HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="Thumb.areaBorderV /template/ Border#PART_Grip">
+    <Setter Property="Width" Value="3" />
+    <Setter Property="Height" Value="36" />
+  </Style>
+  <Style Selector="Thumb.areaBorderH /template/ Border#PART_Grip">
+    <Setter Property="Width" Value="36" />
+    <Setter Property="Height" Value="3" />
+  </Style>
+  <Style Selector="Thumb.areaBorderV:pointerover /template/ Border#PART_Grip">
+    <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+  </Style>
+  <Style Selector="Thumb.areaBorderH:pointerover /template/ Border#PART_Grip">
+    <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+  </Style>
   <Style Selector="Border.panel">
     <Setter Property="Background" Value="{DynamicResource SurfacePanelBrush}" />
   </Style>
@@ -553,10 +758,29 @@
     <Setter Property="Height" Value="{DynamicResource SizeStatusBar}" />
     <Setter Property="Padding" Value="10,0" />
   </Style>
+  <!-- Splitters: a line with a grip in the middle, so one sees what can be dragged. -->
   <Style Selector="GridSplitter">
     <Setter Property="Background" Value="{DynamicResource SeparatorBrush}" />
     <Setter Property="MinWidth" Value="0" />
     <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Background="{TemplateBinding Background}">
+          <Border Name="PART_Grip" Background="{DynamicResource TextMutedBrush}" CornerRadius="2" HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="GridSplitter[ResizeDirection=Rows] /template/ Border#PART_Grip">
+    <Setter Property="Width" Value="36" />
+    <Setter Property="Height" Value="3" />
+  </Style>
+  <Style Selector="GridSplitter[ResizeDirection=Columns] /template/ Border#PART_Grip">
+    <Setter Property="Width" Value="3" />
+    <Setter Property="Height" Value="36" />
+  </Style>
+  <Style Selector="GridSplitter:pointerover /template/ Border#PART_Grip">
+    <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
   </Style>
   <!-- Icon button without a box, for header bars and rows. -->
   <Style Selector="ctl|AccentButton.flat /template/ Border#PART_Box">
@@ -604,5 +828,15 @@
   </Style>
   <Style Selector="ctl|ListRow.effect /template/ ctl|AccentButton#PART_Eye /template/ Border#PART_Box">
     <Setter Property="Height" Value="{DynamicResource SizeRowEffect}" />
+  </Style>
+  <!-- Links (linked masks, instances) stand out, originals look as usual. -->
+  <Style Selector="ctl|ListRow.linked /template/ Border#PART_Line">
+    <Setter Property="BorderBrush" Value="{DynamicResource ButtonMarkBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource RadiusCard}" />
+    <Setter Property="Padding" Value="4,0" />
+  </Style>
+  <Style Selector="ctl|ListRow.linked /template/ TextBlock#PART_Title">
+    <Setter Property="Foreground" Value="{DynamicResource ButtonMarkBrush}" />
   </Style>
 </Styles>

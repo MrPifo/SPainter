@@ -22,7 +22,7 @@ public sealed class EditorSession : IDisposable
     /// <summary>Selected mask effect (painting goes into it when it is a paint mask).</summary>
     public MaskEffect? ActiveMask { get; private set; }
     /// <summary>Where the brush paints: the selected paint mask, else the selected paint layer, else null.</summary>
-    public Core.Document.Node? PaintTarget => ActiveMask is { Type.TypeId: "sp.mask.paint" } m && m.Parent == ActiveLayer ? m : ActiveLayer as PaintLayer;
+    public Core.Document.Node? PaintTarget => ActiveMask is { Type.TypeId: "sp.mask.paint" } m && m.Parent == ActiveLayer ? MaskLinks.Source(m) : ActiveLayer as PaintLayer;
     /// <summary>Painted pixels of the opened file, consumed by the GPU paint store.</summary>
     public IReadOnlyDictionary<Guid, PaintData> LoadedPaint => _loadedPaint;
     readonly Dictionary<Guid, PaintData> _loadedPaint = [];
@@ -67,7 +67,7 @@ public sealed class EditorSession : IDisposable
         if (!project.Mesh.IsDefaultMesh) WatchMesh();
     }
 
-    public static EditorSession CreateDefault(ILogger? log = null) => new(Project.CreateDefault(), log);
+    public static EditorSession CreateDefault(ILogger? log = null, MaterialWorkflow workflow = MaterialWorkflow.Metallic) => new(Project.CreateDefault(workflow: workflow), log);
 
     /// <summary>Opens a .spt file (document + mesh) into a new session. Call on the UI thread (the command bus belongs to the creating thread).</summary>
     public static EditorSession Open(string path, string meshCache, ILogger? log = null) => FromLoaded(path, Read(path, meshCache), log);
@@ -152,9 +152,22 @@ public sealed class EditorSession : IDisposable
         return (PaintProvider?.Invoke() ?? LoadedPaint.Values).Where(p => live.Contains(p.Target)).ToList();
     }
 
+    /// <summary>The selected shape or decal of the active object layer.</summary>
+    public SurfaceObject? ActiveObject { get; private set; }
+
+    public void SelectObject(SurfaceObject? obj)
+    {
+        if (obj == ActiveObject) return;
+        if (obj?.Parent is Layer l && l != ActiveLayer) Select(l);
+        ActiveObject = obj;
+        SelectionChanged?.Invoke();
+    }
+
     public void Select(Layer? layer)
     {
         if (layer == ActiveLayer) return;
+        // A layer with one object stands for that object.
+        ActiveObject = layer is ObjectLayer { Objects.Count: 1 } single ? single.Objects[0] : null;
         if (layer != null && Project.SetOf(layer) is { } set && set != ActiveTextureSet) ActiveTextureSet = set;
         ActiveLayer = layer;
         ActiveMask = null;
@@ -176,6 +189,7 @@ public sealed class EditorSession : IDisposable
     {
         if (set == ActiveTextureSet) return;
         ActiveTextureSet = set;
+        ActiveObject = null;
         ActiveLayer = set.Stack.Layers.LastOrDefault();
         SelectionChanged?.Invoke();
     }
@@ -195,6 +209,8 @@ public sealed class EditorSession : IDisposable
             // Also when a group further up went away: the layer still has its parent, but is no longer in the document.
             else if (c is NodeRemoved { Node: Layer } && ActiveLayer != null && !InDocument(ActiveLayer)) Select(LastLayer());
             else if (c is NodeRemoved rm && rm.Node == ActiveMask) SelectMask(null);
+            else if (c is NodeRemoved gone && gone.Node == ActiveObject) SelectObject(null);
+            else if (c is NodeAdded { Node: SurfaceObject added } && set.Kind != ChangeKind.Undo) SelectObject(added);
             else if (c is NodeAdded { Node: Layer l } && set.Kind != ChangeKind.Undo) Select(l);
             else if (c is NodeAdded { Node: MaskEffect { Type.TypeId: "sp.mask.paint" } pm } && set.Kind != ChangeKind.Undo) SelectMask(pm);
         }

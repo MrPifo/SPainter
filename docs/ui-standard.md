@@ -124,7 +124,7 @@ Ein Wert kommt in eine TOML-Datei, wenn er Aussehen, Bediengefühl oder eine tec
 - Schrift Inter, Grundgröße 12. Abschnittstitel 11 fett GROSS. Titel 13
 - Radius: Karten 2, Eingaben, Dropdowns und Buttons 3
 - Höhen: Small 26, Medium 32, Big 38. Elemente in einer Reihe sind gleich hoch
-- Akzent Tannengrün `#37604F`. Primär gefüllt mit Akzent, ein Primärbutton pro Bereich. Matt: keine farbigen Ränder; Auswahl = hellere Fläche (plus 2px Akzentstreifen in Listen); aktiver Chip grau, nur das aktive Werkzeug in Akzent
+- Akzent Petrol `#007B7E` (wie das Logo). Eingeschaltete Schalter haben einen Strich unten (nie nur Farbe). Primär gefüllt mit Akzent, ein Primärbutton pro Bereich. Matt: keine farbigen Ränder; Auswahl = hellere Fläche (plus 2px Akzentstreifen in Listen); aktiver Chip grau, nur das aktive Werkzeug in Akzent
 - Destruktiv: `Accent="{DynamicResource DangerColor}"`, nur für Löschen und Entfernen
 - Dialoge sind echte Fenster, dunkel, Margin 20
 

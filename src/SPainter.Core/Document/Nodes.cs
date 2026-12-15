@@ -43,14 +43,16 @@ public sealed class Project : Node
     /// <summary>Target folder of Quick Export (for Unity: a folder inside Assets). Empty = ask.</summary>
     public string ExportFolder { get; internal set; } = "";
     public string ExportTemplateId { get; internal set; } = "unity-urp-lit";
+    public MaterialWorkflow Workflow { get; internal set; }
     /// <summary>Mesh-map bake settings (persisted, so maps re-bake the same way after reload).</summary>
     public BakeSettingsNode Bake { get; } = new() { Name = "Bake" };
     internal Project() { Mesh.Parent = this; Bake.Parent = this; }
 
     /// <summary>New project on the default preview mesh: one texture set with a base fill layer.</summary>
-    public static Project CreateDefault(ModelData? model = null)
+    public static Project CreateDefault(ModelData? model = null, MaterialWorkflow workflow = MaterialWorkflow.Metallic)
     {
-        var p = new Project { Name = "Untitled" };
+        var p = new Project { Name = "Untitled", Workflow = workflow };
+        if (workflow == MaterialWorkflow.Specular) p.ExportTemplateId = "unity-urp-lit-specular";
         p.Mesh.Model = model ?? ModelData.Default();
         foreach (var part in p.Mesh.Model.Parts) p.Mesh.Parts.Add(new MeshPartNode { Name = part.Name, Parent = p.Mesh });
         p.TextureSets.Add(TextureSet.CreateDefault("Default", p));
@@ -77,6 +79,7 @@ public sealed class Project : Node
         foreach (var l in c.Layers)
         {
             yield return l;
+            if (l is ObjectLayer ol) foreach (var o in ol.Objects) yield return o;
             foreach (var m in l.Masks)
             {
                 yield return m;
@@ -197,7 +200,10 @@ public sealed class FillLayer : Layer, IParameterOwner
         ParameterDescriptor.Color("baseColor", new ColorRgba(0.5f, 0.5f, 0.5f), "Base color (albedo).") with { DisplayName = "Base Color" },
         ParameterDescriptor.Float("roughness", 0.5f, 0, 1, "Microsurface roughness. 0 = mirror, 1 = matte.") with { DisplayName = "Roughness" },
         ParameterDescriptor.Float("metallic", 0f, 0, 1, "Metalness. 0 = dielectric, 1 = metal.") with { DisplayName = "Metallic" },
+        ParameterDescriptor.Float("roughnessVariation", 0f, 0, 1, "Uneven roughness from noise, so surfaces do not look like flat plastic.") with { DisplayName = "Rough Variation" },
+        ParameterDescriptor.Float("variationScale", 8f, 0.5f, 100, "Size of the roughness patches: higher = smaller.") with { DisplayName = "Variation Scale" },
         ParameterDescriptor.Float("specular", 0.5f, 0, 1, "Specular level (F0 scale for dielectrics). 0.5 = 4%.") with { DisplayName = "Specular" },
+        ParameterDescriptor.Color("specularColor", new ColorRgba(0.04f, 0.04f, 0.04f), "Color of the reflection. Non-metals are dark gray, metals carry their color here.") with { DisplayName = "Specular Color" },
         ParameterDescriptor.Float("ao", 1f, 0, 1, "Ambient occlusion.") with { DisplayName = "AO" },
         ParameterDescriptor.Float("height", 0f, -1, 1, "Height offset: 1 = 0.4% of the model size, paint chips need about -0.3. Turned into normal detail.") with { DisplayName = "Height" },
         ParameterDescriptor.Color("emission", ColorRgba.Black, "Emission color.") with { DisplayName = "Emission" },
@@ -205,6 +211,7 @@ public sealed class FillLayer : Layer, IParameterOwner
         ParameterDescriptor.Texture("baseColorMap", "Base color image (sRGB). Multiplies the base color.") with { DisplayName = "Color Map" },
         ParameterDescriptor.Texture("roughnessMap", "Roughness image (gray). Replaces the roughness value.") with { DisplayName = "Rough Map" },
         ParameterDescriptor.Texture("metallicMap", "Metallic image (gray). Replaces the metallic value.") with { DisplayName = "Metal Map" },
+        ParameterDescriptor.Texture("specularMap", "Specular color image (sRGB). Multiplies the specular color.") with { DisplayName = "Specular Map" },
         ParameterDescriptor.Texture("normalMap", "Normal map (OpenGL, +Y up). Use 'normalFlipY' for DirectX maps.") with { DisplayName = "Normal Map" },
         ParameterDescriptor.Texture("heightMap", "Height image (gray, 0.5 = flat). Scaled by Height.") with { DisplayName = "Height Map" },
         ParameterDescriptor.Texture("aoMap", "Ambient occlusion image (gray). Multiplies AO.") with { DisplayName = "AO Map" },
@@ -218,7 +225,7 @@ public sealed class FillLayer : Layer, IParameterOwner
         ParameterDescriptor.Bool("useColor", true, "Layer writes the base color channel.") with { DisplayName = "Color" },
         ParameterDescriptor.Bool("useRoughness", true, "Layer writes roughness.") with { DisplayName = "Rough" },
         ParameterDescriptor.Bool("useMetallic", true, "Layer writes metallic.") with { DisplayName = "Metal" },
-        ParameterDescriptor.Bool("useSpecular", true, "Layer writes specular level.") with { DisplayName = "Spec" },
+        ParameterDescriptor.Bool("useSpecular", true, "Layer writes specular.") with { DisplayName = "Spec" },
         ParameterDescriptor.Bool("useAo", false, "Layer writes ambient occlusion.") with { DisplayName = "AO" },
         ParameterDescriptor.Bool("useHeight", true, "Layer writes height.") with { DisplayName = "Height" },
         ParameterDescriptor.Bool("useEmission", false, "Layer writes emission.") with { DisplayName = "Emission" },
@@ -242,6 +249,7 @@ public sealed class PaintLayer : Layer, IParameterOwner
         ParameterDescriptor.Bool("useColor", true, "Layer writes the painted base color.") with { DisplayName = "Color" },
         ParameterDescriptor.Bool("useRoughness", true, "Layer writes the painted roughness.") with { DisplayName = "Rough" },
         ParameterDescriptor.Bool("useMetallic", true, "Layer writes the painted metallic.") with { DisplayName = "Metal" },
+        ParameterDescriptor.Bool("useSpecular", true, "Layer writes the painted specular color.") with { DisplayName = "Spec" },
         ParameterDescriptor.Bool("useHeight", true, "Layer writes the painted height.") with { DisplayName = "Height" },
         ParameterDescriptor.Bool("useEmission", true, "Layer writes the painted emission.") with { DisplayName = "Emission" },
         ParameterDescriptor.Bool("useOpacity", false, "Layer writes the painted opacity (alpha).") with { DisplayName = "Opacity" });
@@ -277,8 +285,10 @@ public enum MaskBlend { Replace, Multiply, Add, Subtract, Min, Max }
 /// <summary>One entry of a layer mask: a generator (noise, edge wear, ...) or a filter (levels, invert). Types come from <see cref="MaskTypes"/>.</summary>
 public sealed class MaskEffect : Node, IParameterOwner
 {
-    public MaskType Type { get; }
+    public MaskType Type { get; internal set; }
     public ParameterBag Parameters { get; }
+    /// <summary>Set for a linked effect: the id of the original that holds the settings (<see cref="MaskLinks"/>).</summary>
+    public EntityId? LinkOf { get; internal set; }
     public bool Visible { get; internal set; } = true;
     public float Opacity { get; internal set; } = 1f;
     public MaskBlend Blend { get; internal set; }

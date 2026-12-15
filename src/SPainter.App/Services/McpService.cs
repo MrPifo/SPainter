@@ -27,6 +27,33 @@ sealed class AppBridge : IAppBridge
     public string PaintStroke(IReadOnlyList<(float X, float Y, float Pressure)> points, bool erase) =>
         AppServices.Viewport?.ScriptStroke(points, erase) ?? "The viewport is not ready yet.";
 
+    public (System.Numerics.Vector3 Position, System.Numerics.Vector3 Normal, string? Set)? PickSurface(float x, float y) => AppServices.Viewport?.PickSurface(x, y);
+    public SPainter.Core.Document.PaintLayer? ApplyObjects(SPainter.Core.Document.ObjectLayer layer) => ViewModels.ObjectActions.Apply(AppServices.Session, layer);
+
+    public (string File, float Stretch) RenderText(string text) => TextStamp.Render(text);
+
+    public string PaintUvStroke(IReadOnlyList<(float X, float Y, float Pressure)> points, bool erase) =>
+        AppServices.Viewport?.ScriptUvStroke(points, erase) ?? "The viewport is not ready yet.";
+
+    public string CloneStroke(float fromX, float fromY, IReadOnlyList<(float X, float Y, float Pressure)> points) =>
+        AppServices.Viewport?.ScriptClone(fromX, fromY, points) ?? "The viewport is not ready yet.";
+    public void SetStencil(string path, float scale, float x, float y)
+    {
+        var b = AppServices.Brush;
+        (b.Stencil, b.StencilScale, b.StencilX, b.StencilY) = (path, scale, x, y);
+    }
+
+    public string SmudgeStroke(IReadOnlyList<(float X, float Y, float Pressure)> points)
+    {
+        if (AppServices.Viewport is not { } view) return "The viewport is not ready yet.";
+        var tool = AppServices.Brush.Tool;
+        AppServices.Brush.Tool = SPainter.Application.Painting.PaintTool.Smudge;
+        try { return view.ScriptStroke(points, false); }
+        finally { AppServices.Brush.Tool = tool; }
+    }
+
+    public string Spray(IReadOnlyList<(float X, float Y)> points) => AppServices.Viewport?.ScriptSpray(points) ?? "The viewport is not ready yet.";
+
     public void StartBake() => AppServices.Gpu?.StartBake(AppServices.Session.Project);
 
     public bool BakeBusy
@@ -47,6 +74,7 @@ sealed class AppBridge : IAppBridge
     {
         var b = AppServices.Brush;
         var node = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(b.ToSettings(), BrushJsonOptions))!.AsObject();
+        node["particles"] = b.Particles; node["particleAmount"] = b.ParticleAmount; node["particleGravity"] = b.ParticleGravity; node["particleLength"] = b.ParticleLength;
         node["symmetry"] = b.Symmetry; node["fillMode"] = b.Fill; node["tool"] = b.CurrentTool.ToString();
         return node.ToJsonString();
     }
@@ -62,11 +90,16 @@ sealed class AppBridge : IAppBridge
         var merged = System.Text.Json.Nodes.JsonNode.Parse(BrushJson())!.AsObject();
         foreach (var (k, v) in changes) merged[k] = v?.DeepClone();
         var s = JsonSerializer.Deserialize<SPainter.Application.Painting.BrushSettings>(merged.ToJsonString(), BrushJsonOptions)!;
-        b.Size = s.Size; b.Hardness = s.Hardness; b.Flow = s.Flow; b.Opacity = s.Opacity; b.Spacing = s.Spacing; b.SizeJitter = s.SizeJitter; b.AngleJitter = s.AngleJitter;
+        b.Size = s.Size; b.Hardness = s.Hardness; b.Flow = s.Flow; b.Opacity = s.Opacity; b.Spacing = s.Spacing; b.SizeJitter = s.SizeJitter; b.AngleJitter = s.AngleJitter * 180;
         b.Smoothing = s.Smoothing; b.PressureSize = s.PressureSize; b.PressureFlow = s.PressureFlow; b.Occlusion = s.Occlusion; b.FollowStroke = s.FollowStroke;
         b.Alpha = s.Alpha.Length == 0 ? ViewModels.BrushToolViewModel.RoundAlpha : s.Alpha;
-        b.ColorHex = s.Color; b.Roughness = s.Roughness; b.Metallic = s.Metallic; b.HeightValue = s.Height; b.EmissionHex = s.Emission;
+        b.ColorHex = s.Color; b.Roughness = s.Roughness; b.Metallic = s.Metallic; b.HeightValue = s.Height; b.EmissionHex = s.Emission; b.SpecularHex = s.Specular;
         b.UseColor = s.UseColor; b.UseRoughness = s.UseRoughness; b.UseMetallic = s.UseMetallic; b.UseHeight = s.UseHeight; b.UseEmission = s.UseEmission;
+        // Kind first: it sets its own amount, gravity and length, which explicit values then replace.
+        if ((string?)changes["particles"] is { } kind) b.Particles = kind;
+        if (changes["particleAmount"] is { } amount) b.ParticleAmount = (double)amount;
+        if (changes["particleGravity"] is { } gravity) b.ParticleGravity = (double)gravity;
+        if (changes["particleLength"] is { } length) b.ParticleLength = (double)length;
         if ((string?)merged["symmetry"] is { } sym) b.Symmetry = sym;
         if ((string?)merged["fillMode"] is { } fm) b.Fill = fm;
     }

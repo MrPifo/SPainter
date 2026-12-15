@@ -10,10 +10,9 @@
       <ctl:Section Title="Brush" StateKey="brush.brush">
         <StackPanel>
           <Grid ColumnDefinitions="*,Auto">
-            <ctl:ChoiceField Label="Preset" ItemsSource="{Binding Presets}" SelectedItem="{Binding Preset}" />
+            <ctl:ChoiceField Label="Brush" ItemsSource="{Binding Presets}" SelectedItem="{Binding Preset}" ToolTip.Tip="Gray images in Documents\SPainter\Library\Alphas show up here as stamps." />
             <ctl:AccentButton Grid.Column="1" Size="Small" Icon="download" Command="{Binding SavePresetCommand}" ToolTip.Tip="Save as preset" Margin="6,0,0,0" />
           </Grid>
-          <ctl:ChoiceField Label="Alpha" ItemsSource="{Binding Alphas}" SelectedItem="{Binding Alpha}" ToolTip.Tip="Stamp shape. Add gray images to Documents\SPainter\Library\Alphas." />
           <ctl:ParameterRow Label="Opacity" Minimum="0" Maximum="1" Value="{Binding Opacity}" ToolTip.Tip="Upper limit per stroke" />
           <ctl:ParameterRow Label="Spacing" Minimum="0.02" Maximum="2" Value="{Binding Spacing}" ToolTip.Tip="Distance between dabs, in brush diameters" />
         </StackPanel>
@@ -21,8 +20,8 @@
       <ctl:Section Title="Dynamics">
         <StackPanel>
           <ctl:ParameterRow Label="Size Jitter" Minimum="0" Maximum="1" Value="{Binding SizeJitter}" />
-          <ctl:ParameterRow Label="Angle Jitter" Minimum="0" Maximum="1" Value="{Binding AngleJitter}" />
-          <ctl:ParameterRow Label="Smoothing" Minimum="0" Maximum="0.95" Value="{Binding Smoothing}" ToolTip.Tip="Lazy mouse" />
+          <ctl:ParameterRow Label="Angle Jitter" Minimum="0" Maximum="180" IsInteger="True" Value="{Binding AngleJitter}" ToolTip.Tip="Random turn of each dab, in degrees each way" />
+          <ctl:ParameterRow Label="Smoothing" Minimum="0" Maximum="0.95" Value="{Binding Smoothing}" ToolTip.Tip="Lazy mouse: the brush follows the cursor on a string, which straightens shaky lines" />
           <ctl:ToggleField Label="Pressure Size" IsOn="{Binding PressureSize}" ToolTip.Tip="Pen pressure changes the size" />
           <ctl:ToggleField Label="Pressure Flow" IsOn="{Binding PressureFlow}" ToolTip.Tip="Pen pressure changes the flow" />
           <ctl:ToggleField Label="Follow Path" IsOn="{Binding FollowStroke}" ToolTip.Tip="Turn the alpha along the stroke" />
@@ -35,19 +34,31 @@
           <ctl:ChoiceField Label="Fill Mode" ItemsSource="{x:Static vm:BrushToolViewModel.FillModes}" SelectedItem="{Binding Fill}" ToolTip.Tip="What the fill tool fills" />
         </StackPanel>
       </ctl:Section>
+      <ctl:Section Title="Stencil" StateKey="brush.stencil" DefaultCollapsed="True">
+        <StackPanel>
+          <ctl:TextureField Label="Image" Path="{Binding Stencil}" ToolTip.Tip="Fixed on the screen: painting copies it onto the model" />
+          <ctl:ParameterRow Label="Size" Minimum="0.05" Maximum="2" Value="{Binding StencilScale}" />
+          <ctl:ParameterRow Label="Across" Minimum="-2" Maximum="2" Value="{Binding StencilX}" />
+          <ctl:ParameterRow Label="Up" Minimum="-1" Maximum="1" Value="{Binding StencilY}" />
+        </StackPanel>
+      </ctl:Section>
       <ctl:Section Title="Material" StateKey="brush.material">
         <StackPanel>
-          <ItemsControl Margin="0,3">
-            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel ItemSpacing="4" LineSpacing="4" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+          <Border Classes="segments" Margin="0,3">
+          <ItemsControl>
+            <ItemsControl.ItemsPanel><ItemsPanelTemplate><ctl:SegmentPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
             <ctl:AccentButton Size="Small" IsToggle="True" IsChecked="{Binding UseColor}" Content="Color" />
             <ctl:AccentButton Size="Small" IsToggle="True" IsChecked="{Binding UseRoughness}" Content="Rough" />
-            <ctl:AccentButton Size="Small" IsToggle="True" IsChecked="{Binding UseMetallic}" Content="Metal" />
+            <ctl:AccentButton Size="Small" IsToggle="True" IsChecked="{Binding UseMetallic}" Content="{Binding SpecularLabel}" />
             <ctl:AccentButton Size="Small" IsToggle="True" IsChecked="{Binding UseHeight}" Content="Height" />
             <ctl:AccentButton Size="Small" IsToggle="True" IsChecked="{Binding UseEmission}" Content="Emission" />
           </ItemsControl>
+          </Border>
           <ctl:ColorField Label="Color" Color="{Binding ColorSwatch}" Hex="{Binding ColorHex}" Error="{Binding ColorError}" />
-          <ctl:ParameterRow Label="Roughness" Minimum="0" Maximum="1" Value="{Binding Roughness}" />
-          <ctl:ParameterRow Label="Metallic" Minimum="0" Maximum="1" Value="{Binding Metallic}" />
+          <ctl:ParameterRow Label="Roughness" Minimum="0" Maximum="1" Value="{Binding Roughness}" IsVisible="{Binding !IsSpecular}" />
+          <ctl:ParameterRow Label="Metallic" Minimum="0" Maximum="1" Value="{Binding Metallic}" IsVisible="{Binding !IsSpecular}" />
+          <ctl:ParameterRow Label="Smoothness" Minimum="0" Maximum="1" Value="{Binding Smoothness}" IsVisible="{Binding IsSpecular}" />
+          <ctl:ColorField Label="Specular" Color="{Binding SpecularSwatch}" Hex="{Binding SpecularHex}" IsVisible="{Binding IsSpecular}" />
           <ctl:ParameterRow Label="Height" Minimum="-1" Maximum="1" Value="{Binding HeightValue}" />
           <ctl:ColorField Label="Emission" Color="{Binding EmissionSwatch}" Hex="{Binding EmissionHex}" />
         </StackPanel>

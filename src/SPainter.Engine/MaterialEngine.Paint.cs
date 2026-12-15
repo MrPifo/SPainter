@@ -33,6 +33,8 @@ public sealed record BrushMaterial
     public Vector3 Color { get; init; } = new(0.8f, 0.8f, 0.8f);
     public float Roughness { get; init; } = 0.5f;
     public float Metallic { get; init; }
+    /// <summary>Specular color (specular projects; the Metallic channel then stands for it).</summary>
+    public Vector3 Specular { get; init; } = new(Workflows.Dielectric);
     public float Height { get; init; }
     public Vector3 Emission { get; init; }
     public float OpacityValue { get; init; } = 1;
@@ -47,6 +49,10 @@ public sealed record BrushMaterial
     public bool Occlusion { get; init; } = true;
     /// <summary>Dabs are in UV space (2D view): center.xy = UV (v up), radius in UV units.</summary>
     public bool UvSpace { get; init; }
+    /// <summary>Picture on the screen to paint with (stencil, clone) instead of the color.</summary>
+    public ScreenSource? Source { get; init; }
+    /// <summary>World movement since the last dab: the brush then pulls the painted pixels along instead of adding paint.</summary>
+    public Vector3? Smudge { get; init; }
 }
 
 /// <summary>A brush alpha on the GPU (R8, square). Create through <see cref="MaterialEngine.CreateAlpha"/>.</summary>
@@ -57,7 +63,7 @@ public sealed class BrushAlpha(GpuTexture texture, string name) : IDisposable
     public void Dispose() => Texture.Dispose();
 }
 
-/// <summary>Painted pixels of one paint layer (4 textures) or paint mask (1 texture), for saving.</summary>
+/// <summary>Painted pixels of one paint layer (4 textures; applied objects add normal and specular) or paint mask (1 texture), for saving.</summary>
 public sealed record PaintBlob(EntityId Target, int Size, bool IsMask, byte[][] Textures);
 
 /// <summary>
@@ -79,14 +85,35 @@ public sealed unsafe partial class MaterialEngine : IPixelSurface
         public void Dispose() { foreach (var t in Textures) t.Dispose(); }
     }
 
+    /// <summary>
+    /// Scratch textures of strokes. Kept between strokes and refilled after each one, so that pressing the brush does not
+    /// wait for them to be created and copied.
+    /// </summary>
+    sealed class StrokeBuffers(GpuTexture[] start, GpuTexture cov) : IDisposable
+    {
+        public GpuTexture[] Start { get; } = start;
+        public GpuTexture Cov { get; } = cov;
+        /// <summary>Copy of the textures as they are right now, only for smudging.</summary>
+        public GpuTexture[]? Smear;
+        /// <summary>The paint that <see cref="Start"/> is a current copy of, null when outdated.</summary>
+        public PaintTextures? CopyOf;
+        public bool Fits(PaintTextures paint) => Start.Length == paint.Textures.Length && Cov.Size == paint.Size && Start[0].Format == paint.Textures[0].Format;
+        public void Dispose()
+        {
+            foreach (var t in Start.Concat(Smear ?? [])) t.Dispose();
+            Cov.Dispose();
+        }
+    }
+
     sealed class Stroke
     {
         public required Node Target;
         public required TextureSet Set;
         public required SetMaps Maps;
         public required PaintTextures Paint;
-        public required GpuTexture[] Start;
-        public required GpuTexture Cov;
+        public required StrokeBuffers Buffers;
+        /// <summary>Tiles the brush has changed so far.</summary>
+        public readonly HashSet<(int X, int Y)> Touched = [];
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -99,8 +126,10 @@ public sealed unsafe partial class MaterialEngine : IPixelSurface
         public Vector3 CamPos; public float Bias;
         public Vector3 CamRight; public float OpacityValue;
         public Vector3 CamUp; public uint UvSpace;
-        public Vector3 CamFwd; public float Pad1;
-        public uint Ids, Nearest, Islands, FillMode, FillPart, FillTriangle, FillIsland, Pad2;
+        public Vector3 CamFwd; public uint T4;
+        public uint Ids, Nearest, Islands, FillMode, FillPart, FillTriangle, FillIsland, S4;
+        public uint T5, S5, SpecularFlow, Pad1;
+        public Vector3 Specular; public float Pad2;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -112,6 +141,7 @@ public sealed unsafe partial class MaterialEngine : IPixelSurface
     readonly Dictionary<EntityId, PaintTextures> _paint = [];
     readonly Dictionary<(GpuMesh Part, int Unused), (int[] Islands, ID3D12Resource Buffer, uint Srv)> _islands = [];
     Stroke? _stroke;
+    StrokeBuffers? _buffers;
     UploadBuffer? _brushBuffer, _dabBuffer, _rayBuffer, _zeroBuffer;
     ID3D12Resource? _flags, _hits;
     uint _flagsUav, _hitsUav;
@@ -131,9 +161,9 @@ public sealed unsafe partial class MaterialEngine : IPixelSurface
     /// <summary>True when the target has pixels: painted already, or stored in the opened file (then uploaded now, at the stored size).</summary>
     bool HasOrLoadsPaint(Node target)
     {
-        if (_paint.ContainsKey(target.Id)) return true;
+        if (_paint.ContainsKey(target.Id) || Unpark(target.Id, target.Name)) return true;
         if (!_paintAsked.Add(target.Id) || PaintSource?.Invoke(target.Id) is not { } blob) return false;
-        var loaded = CreatePaint(blob.Size, IsMaskTarget(target), target.Name);
+        var loaded = CreatePaint(blob.Size, IsMaskTarget(target), target.Name, blob.Textures.Length);
         if (blob.Textures.Length != loaded.Textures.Length) { loaded.Dispose(); return false; }
         for (var i = 0; i < blob.Textures.Length; i++) UploadTexture(loaded.Textures[i], blob.Textures[i]);
         _paint[target.Id] = loaded;
@@ -143,18 +173,19 @@ public sealed unsafe partial class MaterialEngine : IPixelSurface
     PaintTextures EnsurePaint(Node target, int size, ID3D12GraphicsCommandList4? openList = null)
     {
         HasOrLoadsPaint(target);
-        if (_paint.TryGetValue(target.Id, out var existing) && existing.Size == size) return existing;
         var isMask = IsMaskTarget(target);
-        var created = CreatePaint(size, isMask, target.Name);
+        var needed = isMask ? 1 : IsSpecular(target) ? 6 : 4; // the sixth holds the specular color
+        if (_paint.TryGetValue(target.Id, out var existing) && existing.Size == size && existing.Textures.Length >= needed) return existing;
+        var created = CreatePaint(size, isMask, target.Name, Math.Max(existing?.Textures.Length ?? 4, needed));
         if (existing != null)
         {
             // Resolution changed: resample (bilinear). Runs in its own submission so the old textures can go.
             BuildPipelines();
             Upload.OneShot(_gpu, list =>
             {
-                list.SetComputeRootSignature(_rs);
+                Bind(list);
                 list.SetPipelineState(_resample);
-                for (var i = 0; i < created.Textures.Length; i++)
+                for (var i = 0; i < existing.Textures.Length; i++)
                 {
                     existing.Textures[i].ToSrv(list); created.Textures[i].ToUav(list);
                     Dispatch(list, size, existing.Textures[i].Srv, created.Textures[i].Uav, (uint)size, 0);
@@ -167,9 +198,10 @@ public sealed unsafe partial class MaterialEngine : IPixelSurface
         return created;
     }
 
-    PaintTextures CreatePaint(int size, bool isMask, string name) => isMask
+    /// <param name="count">4 textures, 5 with a painted normal, 6 with painted specular too.</param>
+    PaintTextures CreatePaint(int size, bool isMask, string name, int count = 4) => isMask
         ? new PaintTextures([new GpuTexture(_gpu, Format.R16_Float, size, name + " paint mask")], size, true)
-        : new PaintTextures(Enumerable.Range(0, 4).Select(i => new GpuTexture(_gpu, Format.R16G16B16A16_Float, size, $"{name} paint {i}")).ToArray(), size, false);
+        : new PaintTextures(Enumerable.Range(0, Math.Clamp(count, 4, 6)).Select(i => new GpuTexture(_gpu, Format.R16G16B16A16_Float, size, $"{name} paint {i}")).ToArray(), size, false);
 
     static int BytesPerTexel(GpuTexture t) => t.Format switch
     {
@@ -187,7 +219,7 @@ public sealed unsafe partial class MaterialEngine : IPixelSurface
         {
             if (l is PaintLayer && HasOrLoadsPaint(l)) EnsurePaint(l, target);
             foreach (var m in l.Masks)
-                if (m.Type.TypeId == "sp.mask.paint" && HasOrLoadsPaint(m)) EnsurePaint(m, target);
+                if (m.Type.TypeId == "sp.mask.paint" && MaskLinks.Source(m) is var original && HasOrLoadsPaint(original)) EnsurePaint(original, target);
             if (l is GroupLayer g) foreach (var c in g.Layers) Visit(c, target);
         }
         foreach (var l in set.Stack.Layers) Visit(l, size);
@@ -201,9 +233,10 @@ public sealed unsafe partial class MaterialEngine : IPixelSurface
     public void ResetPaint()
     {
         CancelStroke();
-        _gpu.Queue.Flush();
+        ReleaseStrokeBuffers();
         foreach (var p in _paint.Values) p.Dispose();
         _paint.Clear();
+        _parkedPaint.Clear();
         _paintAsked.Clear();
         foreach (var s in _sets.Values) s.ForceComposite = true;
     }
@@ -214,6 +247,7 @@ public sealed unsafe partial class MaterialEngine : IPixelSurface
         foreach (var id in targets)
             if (_paint.TryGetValue(id, out var p))
                 yield return new PaintBlob(id, p.Size, p.IsMask, p.Textures.Select(t => Readback.Texture(_gpu, t, BytesPerTexel(t))).ToArray());
+            else if (Parked(id) is { } parked) yield return parked;
     }
 
     void UploadTexture(GpuTexture tex, byte[] tight)
@@ -282,7 +316,7 @@ public sealed unsafe partial class MaterialEngine : IPixelSurface
         {
             Upload.OneShot(_gpu, list =>
             {
-                list.SetComputeRootSignature(_rs);
+                Bind(list);
                 list.SetPipelineState(_pick);
                 var k = stackalloc uint[] { raySrv, _hitsUav, _scene.TlasSrv, _scene.TableSrv, (uint)n, 0, 0, 0 };
                 list.SetComputeRoot32BitConstants(0, 8, k, 0);
@@ -341,6 +375,24 @@ public sealed unsafe partial class MaterialEngine : IPixelSurface
         });
     }
 
+    /// <summary>Composited roughness and metallic of a set at a UV coordinate (eyedropper).</summary>
+    public (float Roughness, float Metallic, Vector3 Specular) SampleMaterial(TextureSet set, Vector2 uv)
+    {
+        var maps = Update(set, true);
+        if (maps == null) return (0.5f, 0, new(Workflows.Dielectric));
+        var x = Math.Clamp((int)(uv.X * maps.Size), 0, maps.Size - 1);
+        var y = Math.Clamp((int)((1 - uv.Y) * maps.Size), 0, maps.Size - 1);
+        var halves = MemoryMarshal.Cast<byte, Half>(ReadTiles([maps.Material], [(x / TileSize, y / TileSize)])[0].Data);
+        var i = ((y % TileSize) * TileSize + x % TileSize) * 4;
+        var specular = new Vector3(Workflows.Dielectric);
+        if (maps.HasSpecular)
+        {
+            var spec = MemoryMarshal.Cast<byte, Half>(ReadTiles([maps.Specular], [(x / TileSize, y / TileSize)])[0].Data);
+            specular = new((float)spec[i], (float)spec[i + 1], (float)spec[i + 2]);
+        }
+        return ((float)halves[i], (float)halves[i + 1], specular);
+    }
+
     /// <summary>Composited base color (linear RGBA) of a set at a UV coordinate (eyedropper).</summary>
     public Vector4 SampleColor(TextureSet set, Vector2 uv)
     {
@@ -361,30 +413,66 @@ public sealed unsafe partial class MaterialEngine : IPixelSurface
     {
         if (target is not (PaintLayer or MaskEffect { Type.TypeId: "sp.mask.paint" })) throw new InvalidOperationException("Paint only works on a paint layer or a paint mask.");
         CancelStroke();
-        var maps = Update(set, true) ?? throw new InvalidOperationException("No model loaded.");
-        var paint = EnsurePaint(target, maps.Size);
-        var start = paint.Textures.Select(t => new GpuTexture(_gpu, t.Format, maps.Size, "stroke start")).ToArray();
-        var cov = new GpuTexture(_gpu, Format.R16_Float, maps.Size, "stroke coverage");
+        var (maps, paint, buffers) = PrepareStroke(target, set);
         var tilesPerRow = (maps.Size + TileSize - 1) / TileSize;
         EnsureFlags(tilesPerRow * tilesPerRow);
         Upload.OneShot(_gpu, list =>
         {
-            for (var i = 0; i < start.Length; i++)
-            {
-                paint.Textures[i].To(list, ResourceStates.CopySource);
-                start[i].To(list, ResourceStates.CopyDest);
-                list.CopyResource(start[i].Resource, paint.Textures[i].Resource);
-                paint.Textures[i].ToSrv(list); start[i].ToSrv(list);
-            }
-            list.SetComputeRootSignature(_rs);
-            list.SetPipelineState(_clearPaint);
-            cov.ToUav(list);
-            Dispatch(list, maps.Size, 0, cov.Uav, (uint)maps.Size, 0);
             list.ResourceBarrierTransition(_flags!, ResourceStates.UnorderedAccess, ResourceStates.CopyDest);
             list.CopyBufferRegion(_flags, 0, _zeroBuffer!.Resource, 0, (ulong)(tilesPerRow * tilesPerRow * 4));
             list.ResourceBarrierTransition(_flags!, ResourceStates.CopyDest, ResourceStates.UnorderedAccess);
         });
-        _stroke = new Stroke { Target = target, Set = set, Maps = maps, Paint = paint, Start = start, Cov = cov };
+        _stroke = new Stroke { Target = target, Set = set, Maps = maps, Paint = paint, Buffers = buffers };
+    }
+
+    /// <summary>Does everything a stroke needs before its first dab. Cheap when nothing changed since the last call.</summary>
+    public void PrepareStroke(Node? target, TextureSet? set, bool wanted)
+    {
+        if (!wanted) ReleaseStrokeBuffers();
+        else if (!IsStroking && _model != null && set != null && target is PaintLayer or MaskEffect { Type.TypeId: "sp.mask.paint" }) PrepareStroke(target!, set);
+    }
+
+    (SetMaps Maps, PaintTextures Paint, StrokeBuffers Buffers) PrepareStroke(Node target, TextureSet set)
+    {
+        var maps = Update(set, true) ?? throw new InvalidOperationException("No model loaded.");
+        var paint = EnsurePaint(target, maps.Size);
+        if (_buffers?.Fits(paint) != true)
+        {
+            ReleaseStrokeBuffers();
+            _buffers = new StrokeBuffers([.. paint.Textures.Select(t => new GpuTexture(_gpu, t.Format, maps.Size, "stroke start"))], new GpuTexture(_gpu, Format.R16_Float, maps.Size, "stroke coverage"));
+        }
+        if (_buffers.CopyOf != paint) Refill(_buffers, paint);
+        return (maps, paint, _buffers);
+    }
+
+    /// <summary>Copies the paint into the stroke start textures and clears the coverage.</summary>
+    void Refill(StrokeBuffers buffers, PaintTextures paint)
+    {
+        BuildPipelines();
+        Upload.OneShot(_gpu, list =>
+        {
+            for (var i = 0; i < buffers.Start.Length; i++)
+            {
+                paint.Textures[i].To(list, ResourceStates.CopySource);
+                buffers.Start[i].To(list, ResourceStates.CopyDest);
+                list.CopyResource(buffers.Start[i].Resource, paint.Textures[i].Resource);
+                paint.Textures[i].ToSrv(list); buffers.Start[i].ToSrv(list);
+            }
+            Bind(list);
+            list.SetPipelineState(_clearPaint);
+            buffers.Cov.ToUav(list);
+            Dispatch(list, paint.Size, 0, buffers.Cov.Uav, (uint)paint.Size, 0);
+        });
+        buffers.CopyOf = paint;
+    }
+
+    /// <summary>Frees the video memory kept for strokes (no paint tool active).</summary>
+    public void ReleaseStrokeBuffers()
+    {
+        if (_buffers == null || IsStroking) return;
+        _gpu.Queue.Flush();
+        _buffers.Dispose();
+        _buffers = null;
     }
 
     public void StrokeDabs(ReadOnlySpan<BrushDab> dabs, BrushMaterial brush, StrokeCamera cam)
@@ -396,7 +484,13 @@ public sealed unsafe partial class MaterialEngine : IPixelSurface
             _dabBuffer = Ensure(_dabBuffer, MaxDabs * 32, "dabs");
             var d = (GpuDab*)_dabBuffer.Ptr;
             for (var i = 0; i < chunk.Length; i++) d[i] = new GpuDab { Center = chunk[i].Center, Radius = chunk[i].Radius, Flow = chunk[i].Flow, Angle = chunk[i].Angle };
-            Run(s, brush, cam, chunk.Length, _dabs!, null);
+            // Sphere around all dabs: the shader skips every texel outside, which keeps many small dabs cheap.
+            var middle = Vector3.Zero;
+            foreach (var dab in chunk) middle += dab.Center;
+            middle /= chunk.Length;
+            var reach = 0f;
+            foreach (var dab in chunk) reach = Math.Max(reach, Vector3.Distance(dab.Center, middle) + dab.Radius);
+            Run(s, brush, cam, chunk.Length, _dabs!, null, new Vector4(middle, reach));
         }
     }
 
@@ -406,24 +500,29 @@ public sealed unsafe partial class MaterialEngine : IPixelSurface
         Run(s, brush, default, 0, _fill!, (scope, hit));
     }
 
-    void Run(Stroke s, BrushMaterial brush, StrokeCamera cam, int dabCount, ID3D12PipelineState pso, (FillScope Scope, PickResult Hit)? fill)
+    void Run(Stroke s, BrushMaterial brush, StrokeCamera cam, int dabCount, ID3D12PipelineState pso, (FillScope Scope, PickResult Hit)? fill, Vector4 bounds = default)
     {
         var (bmin, bmax) = _model!.Source.Bounds();
         var size = s.Maps.Size;
         var tilesPerRow = (size + TileSize - 1) / TileSize;
         var t = s.Paint.Textures;
+        if (brush.Smudge != null) s.Buffers.Smear ??= t.Select(x => new GpuTexture(_gpu, x.Format, size, "smudge source")).ToArray();
+        var read = brush.Smudge != null ? s.Buffers.Smear! : s.Buffers.Start;
         var mode = s.Paint.IsMask ? (brush.Erase ? 3u : 2u) : (brush.Erase ? 1u : 0u);
         var bp = new BrushParams
         {
-            Pos = s.Maps.Position.Srv, Nrm = s.Maps.Normal.Srv, Tlas = _scene?.TlasSrv ?? NoTexture, Cov = s.Cov.Uav,
+            Pos = s.Maps.Position.Srv, Nrm = s.Maps.Normal.Srv, Tlas = _scene?.TlasSrv ?? NoTexture, Cov = s.Buffers.Cov.Uav,
             T0 = t[0].Uav, T1 = t.Length > 1 ? t[1].Uav : 0, T2 = t.Length > 2 ? t[2].Uav : 0, T3 = t.Length > 3 ? t[3].Uav : 0,
-            S0 = s.Start[0].Srv, S1 = t.Length > 1 ? s.Start[1].Srv : 0, S2 = t.Length > 2 ? s.Start[2].Srv : 0, S3 = t.Length > 3 ? s.Start[3].Srv : 0,
+            S0 = read[0].Srv, S1 = t.Length > 1 ? read[1].Srv : 0, S2 = t.Length > 2 ? read[2].Srv : 0, S3 = t.Length > 3 ? read[3].Srv : 0,
             Flags = _flagsUav, Size = (uint)size, TileSize = (uint)TileSize, TilesPerRow = (uint)tilesPerRow,
             DabCount = (uint)dabCount, Mode = mode, Channels = (uint)brush.Channels, Alpha = brush.Alpha?.Texture.Srv ?? NoTexture,
             Color = brush.Color, Opacity = brush.Opacity, Rough = brush.Roughness, Metal = brush.Metallic, Height = brush.Height, Hardness = brush.Hardness,
             Emission = brush.Emission, Occlusion = brush.Occlusion && _scene != null ? 1u : 0, CamPos = cam.Position, Bias = (bmax - bmin).Length() * 2e-4f,
             CamRight = cam.Right, OpacityValue = brush.OpacityValue, CamUp = cam.Up, CamFwd = cam.Forward, UvSpace = brush.UvSpace ? 1u : 0u,
             Ids = s.Maps.Ids.Srv, Nearest = s.Maps.Nearest.Srv, Islands = NoTexture,
+            T4 = t.Length > 4 ? t[4].Uav : NoTexture, S4 = t.Length > 4 ? read[4].Srv : 0,
+            T5 = t.Length > 5 ? t[5].Uav : NoTexture, S5 = t.Length > 5 ? read[5].Srv : 0,
+            SpecularFlow = s.Maps.HasSpecular ? 1u : 0u, Specular = brush.Specular,
         };
         if (fill is { } f)
         {
@@ -441,26 +540,50 @@ public sealed unsafe partial class MaterialEngine : IPixelSurface
         *(BrushParams*)_brushBuffer.Ptr = bp;
         var brushSrv = _brushBuffer.Srv(_gpu, sizeof(BrushParams), 1);
         var dabSrv = dabCount > 0 ? _dabBuffer!.Srv(_gpu, 32, dabCount) : NoTexture;
+        var flagBytes = (ulong)(tilesPerRow * tilesPerRow * 4);
+        using var flagsRead = _gpu.Device.CreateCommittedResource(new HeapProperties(HeapType.Readback), HeapFlags.None, ResourceDescription.Buffer(flagBytes), ResourceStates.CopyDest);
         try
         {
             Upload.OneShot(_gpu, list =>
             {
-                list.SetComputeRootSignature(_rs);
+                if (brush.Smudge != null)
+                    for (var i = 0; i < t.Length; i++)
+                    {
+                        t[i].To(list, ResourceStates.CopySource);
+                        read[i].To(list, ResourceStates.CopyDest);
+                        list.CopyResource(read[i].Resource, t[i].Resource);
+                        read[i].ToSrv(list);
+                    }
+                Bind(list);
                 foreach (var tex in t) tex.ToUav(list);
-                s.Cov.ToUav(list);
+                s.Buffers.Cov.ToUav(list);
                 list.SetPipelineState(pso);
-                var k = stackalloc uint[] { brushSrv, dabSrv, 0, 0 };
-                list.SetComputeRoot32BitConstants(0, 4, k, 0);
+                static uint F(float v) => BitConverter.SingleToUInt32Bits(v);
+                var src = brush.Source;
+                var k = stackalloc uint[] { brushSrv, dabSrv, src?.Color ?? NoTexture, src?.Rough ?? NoTexture, F(bounds.X), F(bounds.Y), F(bounds.Z), F(bounds.W),
+                    src?.Metal ?? NoTexture, F(src?.TanHalfFov ?? 1), F(src?.Center.X ?? 0), F(src?.Center.Y ?? 0), F(src?.Half.X ?? 1), F(src?.Half.Y ?? 1),
+                    brush.Smudge != null ? 1u : 0, 0, F(brush.Smudge?.X ?? 0), F(brush.Smudge?.Y ?? 0), F(brush.Smudge?.Z ?? 0) };
+                list.SetComputeRoot32BitConstants(0, 19, k, 0);
                 list.Dispatch((uint)(size + 7) / 8, (uint)(size + 7) / 8, 1);
                 foreach (var tex in t) tex.ToSrv(list);
+                // Which tiles this pass changed; cleared again for the next one.
+                list.ResourceBarrierTransition(_flags!, ResourceStates.UnorderedAccess, ResourceStates.CopySource);
+                list.CopyBufferRegion(flagsRead, 0, _flags, 0, flagBytes);
+                list.ResourceBarrierTransition(_flags!, ResourceStates.CopySource, ResourceStates.CopyDest);
+                list.CopyBufferRegion(_flags, 0, _zeroBuffer!.Resource, 0, flagBytes);
+                list.ResourceBarrierTransition(_flags!, ResourceStates.CopyDest, ResourceStates.UnorderedAccess);
             });
+            void* fp;
+            flagsRead.Map(0, null, &fp);
+            for (var i = 0; i < tilesPerRow * tilesPerRow; i++)
+                if (((uint*)fp)[i] != 0) { var tile = (i % tilesPerRow, i / tilesPerRow); s.Touched.Add(tile); s.Maps.DirtyTiles.Add(tile); }
+            flagsRead.Unmap(0);
         }
         finally
         {
             _gpu.Bindless.Free(brushSrv);
             if (dabSrv != NoTexture) _gpu.Bindless.Free(dabSrv);
         }
-        s.Maps.ForceComposite = true;
     }
 
     /// <summary>Ends the stroke: before/after pixels of the touched tiles, for the undo command. Empty when nothing changed.</summary>
@@ -473,30 +596,25 @@ public sealed unsafe partial class MaterialEngine : IPixelSurface
             var size = s.Maps.Size;
             var tilesPerRow = (size + TileSize - 1) / TileSize;
             var tileCount = tilesPerRow * tilesPerRow;
-            using var flagsRead = _gpu.Device.CreateCommittedResource(new HeapProperties(HeapType.Readback), HeapFlags.None, ResourceDescription.Buffer((ulong)tileCount * 4), ResourceStates.CopyDest);
-            Upload.OneShot(_gpu, list =>
-            {
-                list.ResourceBarrierTransition(_flags!, ResourceStates.UnorderedAccess, ResourceStates.CopySource);
-                list.CopyBufferRegion(flagsRead, 0, _flags, 0, (ulong)tileCount * 4);
-                list.ResourceBarrierTransition(_flags!, ResourceStates.CopySource, ResourceStates.UnorderedAccess);
-            });
-            var dirty = new List<(int X, int Y)>();
-            void* fp;
-            flagsRead.Map(0, null, &fp);
-            for (var i = 0; i < tileCount; i++) if (((uint*)fp)[i] != 0) dirty.Add((i % tilesPerRow, i / tilesPerRow));
-            flagsRead.Unmap(0);
+            var dirty = s.Touched.OrderBy(t => t.Y).ThenBy(t => t.X).ToList();
             if (dirty.Count == 0) return ([], [], s.Target);
-            return (ReadTiles(s.Start, dirty), ReadTiles(s.Paint.Textures, dirty), s.Target);
+            var result = (ReadTiles(s.Buffers.Start, dirty), ReadTiles(s.Paint.Textures, dirty), s.Target);
+            s.Buffers.CopyOf = null;
+            Refill(s.Buffers, s.Paint); // ready for the next press
+            return result;
         }
-        finally { foreach (var t in s.Start) t.Dispose(); s.Cov.Dispose(); }
+        catch
+        {
+            s.Buffers.CopyOf = null;
+            throw;
+        }
     }
 
     public void CancelStroke()
     {
         if (_stroke is not { } s) return;
         _stroke = null;
-        foreach (var t in s.Start) t.Dispose();
-        s.Cov.Dispose();
+        s.Buffers.CopyOf = null;
     }
 
     List<TileSnapshot> ReadTiles(GpuTexture[] textures, List<(int X, int Y)> tiles)
@@ -540,7 +658,8 @@ public sealed unsafe partial class MaterialEngine : IPixelSurface
     /// <summary>Undo/redo: writes tile snapshots back into the paint textures.</summary>
     public void WriteTiles(EntityId target, int tileSize, IReadOnlyList<TileSnapshot> tiles)
     {
-        if (tiles.Count == 0 || !_paint.TryGetValue(target, out var paint)) return;
+        if (tiles.Count == 0 || (!_paint.ContainsKey(target) && !Unpark(target, "paint"))) return;
+        var paint = _paint[target];
         foreach (var group in tiles.GroupBy(t => t.Texture))
         {
             var tex = paint.Textures[group.Key];
@@ -569,6 +688,7 @@ public sealed unsafe partial class MaterialEngine : IPixelSurface
                 tex.ToSrv(list);
             });
         }
+        if (_buffers?.CopyOf == paint) Refill(_buffers, paint);
         foreach (var s in _sets.Values) s.ForceComposite = true;
     }
 

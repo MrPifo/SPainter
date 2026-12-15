@@ -9,3 +9,4 @@
 "edit.redo"      = "Ctrl+Y"        # Redo
 "mesh.bake"      = "F2"            # Quick Bake
 "view.frame"     = "F"             # Frame Model
+"layer.delete"   = "Delete"        # Delete Layer

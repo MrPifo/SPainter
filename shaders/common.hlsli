@@ -4,10 +4,14 @@
 
 #define SP_RS "RootFlags(CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED), " \
     "RootConstants(num32BitConstants=32, b0), " \
+    "RootConstants(num32BitConstants=2, b1), " \
     "StaticSampler(s0, filter=FILTER_MIN_MAG_MIP_LINEAR, addressU=TEXTURE_ADDRESS_WRAP, addressV=TEXTURE_ADDRESS_CLAMP, addressW=TEXTURE_ADDRESS_CLAMP), " \
     "StaticSampler(s1, filter=FILTER_MIN_MAG_MIP_LINEAR, addressU=TEXTURE_ADDRESS_CLAMP, addressV=TEXTURE_ADDRESS_CLAMP, addressW=TEXTURE_ADDRESS_CLAMP), " \
     "StaticSampler(s2, filter=FILTER_ANISOTROPIC, maxAnisotropy=8, addressU=TEXTURE_ADDRESS_WRAP, addressV=TEXTURE_ADDRESS_WRAP, addressW=TEXTURE_ADDRESS_WRAP), " \
     "StaticSampler(s3, filter=FILTER_ANISOTROPIC, maxAnisotropy=16, addressU=TEXTURE_ADDRESS_CLAMP, addressV=TEXTURE_ADDRESS_CLAMP, addressW=TEXTURE_ADDRESS_CLAMP)"
+
+// Where a compositing dispatch starts: while painting only the changed part of the maps is computed again.
+cbuffer RegionConstants : register(b1) { uint2 RegionOrigin; };
 
 SamplerState LinearWrapU : register(s0);
 SamplerState LinearClamp : register(s1);

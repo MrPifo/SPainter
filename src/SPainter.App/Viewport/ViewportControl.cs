@@ -188,6 +188,7 @@ public sealed partial class ViewportControl : Control, IShortcutHandler
             var slot = NextSlot(size);
             slot.Image.BeginWrite();
             _renderer.Environment = _gpu.Environment;
+            FlushDabs();
             _renderer.Draws = _gpu.BuildDraws(Session.Project);
             _renderer.Ground = Is2D ? null : _gpu.Ground(Settings);
             if (Is2D) Setup2D();
@@ -215,6 +216,10 @@ public sealed partial class ViewportControl : Control, IShortcutHandler
         }
         _cpuMs += sw.Elapsed.TotalMilliseconds;
         _frames++;
+        _nextFrame?.TrySetResult();
+        _nextFrame = null;
+        UpdateGizmo();
+        WarmStroke();
         if (_interacting || cameraMoving) RequestFrame();
     }
 
@@ -372,6 +377,7 @@ public sealed partial class ViewportControl : Control, IShortcutHandler
             RequestFrame();
             return;
         }
+        if (ObjectWheel(e)) return;
         _renderer?.Camera.Zoom(MathF.Pow(AppConfig.Behavior.Camera.ZoomStep, (float)e.Delta.Y));
         RequestFrame();
     }
@@ -427,6 +433,34 @@ public sealed partial class ViewportControl : Control, IShortcutHandler
         SPainter.Export.Encoders.WritePng(ms, rgba, width, height, 4, 1, System.IO.Compression.CompressionLevel.Fastest, 1);
         RequestFrame();
         return ms.ToArray();
+    }
+
+    /// <summary>The project picture: the whole model from a fixed angle, as material. The own view stays as it is.</summary>
+    public byte[]? RenderThumbnail(int width, int height)
+    {
+        if (_renderer == null || Session == null || Is2D) return null;
+        var camera = _renderer.Camera;
+        var (yaw, pitch, target, distance, view) = (camera.Yaw, camera.Pitch, camera.Target, camera.Distance, Settings.View);
+        try
+        {
+            FrameModel();
+            (camera.Yaw, camera.Pitch, Settings.View) = (AppConfig.Behavior.Camera.PreviewYaw, AppConfig.Behavior.Camera.PreviewPitch, ViewMode.Material);
+            return RenderPng(width, height);
+        }
+        finally
+        {
+            (camera.Yaw, camera.Pitch, camera.Target, camera.Distance, Settings.View) = (yaw, pitch, target, distance, view);
+            RequestFrame();
+        }
+    }
+
+    TaskCompletionSource? _nextFrame;
+    /// <summary>Done when the next frame is drawn (or after a few seconds, if the view is not visible).</summary>
+    public Task NextFrame()
+    {
+        var frame = _nextFrame ??= new TaskCompletionSource();
+        RequestFrame();
+        return Task.WhenAny(frame.Task, Task.Delay(5000));
     }
 
     /// <summary>Centers the camera on the model bounds.</summary>

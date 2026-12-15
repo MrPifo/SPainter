@@ -24,6 +24,7 @@ public static class Shortcuts
         Entry("project.new", "File", "New Project"), Entry("project.open", "File", "Open Project"),
         Entry("project.save", "File", "Save"), Entry("project.saveAs", "File", "Save As"),
         Entry("edit.undo", "Edit", "Undo"), Entry("edit.redo", "Edit", "Redo"),
+        Entry("layer.delete", "Layers", "Delete Layer"),
         Entry("mesh.bake", "Bake", "Quick Bake"),
         Entry("view.frame", "Viewport", "Frame Model"),
     ];

@@ -83,6 +83,7 @@
         <ControlTheme x:Key="{x:Type ctl:AccentButton}" TargetType="ctl:AccentButton">
             <Setter Property="Template">
                 <ControlTemplate>
+                    <Panel>
                     <Border x:Name="PART_Box" Background="{TemplateBinding FillBrush}" BorderBrush="{TemplateBinding EdgeBrush}" BorderThickness="1"
                             CornerRadius="{TemplateBinding BoxCorner}" Height="{TemplateBinding BoxHeight}" Width="{TemplateBinding BoxWidth}" Padding="{TemplateBinding BoxPadding}">
                         <Border.Transitions>
@@ -103,6 +104,9 @@
                                      IsVisible="{TemplateBinding IsDropdown}" />
                         </StackPanel>
                     </Border>
+                    <Border x:Name="PART_Mark" Height="2" CornerRadius="1" Margin="7,0,7,3" VerticalAlignment="Bottom" IsHitTestVisible="False"
+                            Background="{TemplateBinding MarkBrush}" IsVisible="{TemplateBinding IsOn}" />
+                    </Panel>
                 </ControlTemplate>
             </Setter>
             <!-- Scale on the control itself (as in the Avalonia docs): base scale(1) gives the transition a start value. -->
@@ -113,6 +117,10 @@
                     <TransformOperationsTransition Property="RenderTransform" Duration="{DynamicResource MotionPressMs}" Easing="CubicEaseOut" />
                 </Transitions>
             </Setter>
+            <!-- Buttons whose icon shows the state by its shape (the eye) need no line. -->
+            <Style Selector="^.shapedState /template/ Border#PART_Mark">
+                <Setter Property="IsVisible" Value="False" />
+            </Style>
             <Style Selector="^:pointerover /template/ Border#PART_Box">
                 <Setter Property="Background" Value="{TemplateBinding HoverFillBrush}" />
                 <Setter Property="BorderBrush" Value="{TemplateBinding HoverEdgeBrush}" />
@@ -329,7 +337,7 @@
           <Thumb>
             <Thumb.Template>
               <ControlTemplate>
-                <Border Width="8" Height="14" CornerRadius="2" Background="{DynamicResource SliderHandleBrush}" />
+                <Border Width="8" Height="14" CornerRadius="2" Background="{TemplateBinding Background}" />
               </ControlTemplate>
             </Thumb.Template>
           </Thumb>
@@ -438,7 +446,7 @@
           <StackPanel Orientation="Horizontal">
             <CheckBox x:Name="PART_Check" IsVisible="{TemplateBinding ShowToggle}" ToolTip.Tip="{TemplateBinding ToggleTip}" Margin="0,0,8,0"
                       IsChecked="{Binding IsOn, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
-            <ctl:AccentButton x:Name="PART_Eye" Classes="flat" Size="Small" IsVisible="False" IsToggle="True" Icon="eye-off" AlternateIcon="eye" Margin="0,0,4,0"
+            <ctl:AccentButton x:Name="PART_Eye" Classes="flat shapedState" Size="Small" IsVisible="False" IsToggle="True" Icon="eye-off" AlternateIcon="eye" Margin="0,0,4,0"
                               ToolTip.Tip="{TemplateBinding ToggleTip}" UseAlternateIcon="{Binding IsOn, RelativeSource={RelativeSource TemplatedParent}}"
                               IsChecked="{Binding IsOn, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
             <ctl:LucideIcon Path="{TemplateBinding Icon}" IsVisible="{TemplateBinding Icon, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
@@ -531,6 +539,38 @@
                         IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
           <ContentPresenter Content="{TemplateBinding Content}" IsVisible="{TemplateBinding IsExpanded}" Margin="{DynamicResource SpaceGroup}" />
         </StackPanel>
+      </ControlTemplate>
+    </Setter>
+  </ControlTheme>
+  <!-- Floating card over a view (Controls/FloatingPanel): grip on top, size corner at the bottom right. -->
+  <ControlTheme x:Key="{x:Type ctl:FloatingPanel}" TargetType="ctl:FloatingPanel">
+    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="VerticalAlignment" Value="Top" />
+    <Setter Property="MinWidth" Value="{DynamicResource SizeCardWidth}" />
+    <Setter Property="MaxWidth" Value="{DynamicResource SizePanelMax}" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Background="{DynamicResource OverlayBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="{DynamicResource RadiusCard}">
+          <Grid RowDefinitions="Auto,*">
+            <Thumb x:Name="PART_Move" Height="{DynamicResource SizeHeader}" Cursor="SizeAll">
+              <Thumb.Template>
+                <ControlTemplate>
+                  <Border Background="{DynamicResource SurfaceHeaderBrush}" CornerRadius="{DynamicResource RadiusCard}">
+                    <StackPanel Orientation="Horizontal" Spacing="6" Margin="8,0" VerticalAlignment="Center">
+                      <ctl:LucideIcon Path="/Assets/icons/grip.svg" Width="14" Height="14" CurrentColor="{DynamicResource TextIconColor}" VerticalAlignment="Center" />
+                      <TextBlock Text="Tool Settings" VerticalAlignment="Center" />
+                    </StackPanel>
+                  </Border>
+                </ControlTemplate>
+              </Thumb.Template>
+            </Thumb>
+            <ScrollViewer Grid.Row="1" Margin="8,4,2,8">
+              <!-- Room on the right: the scroll bar must not cover the numbers. -->
+              <ContentPresenter Content="{TemplateBinding Content}" Margin="0,0,10,0" />
+            </ScrollViewer>
+            <Thumb x:Name="PART_Size" Grid.Row="1" Classes="areaCorner" HorizontalAlignment="Right" VerticalAlignment="Bottom" Cursor="SizeWestEast" />
+          </Grid>
+        </Border>
       </ControlTemplate>
     </Setter>
   </ControlTheme>

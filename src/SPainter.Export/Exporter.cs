@@ -105,7 +105,7 @@ public sealed class Exporter(MaterialEngine engine, ILogger log)
 
     static bool UsesEmission(TextureSet set)
     {
-        bool Walk(ILayerContainer c) => c.Layers.Any(l => l.Visible && (l is FillLayer f && f.Parameters.Get<bool>("useEmission") || l is GroupLayer g && Walk(g)));
+        bool Walk(ILayerContainer c) => c.Layers.Any(l => l.Visible && (l is FillLayer f && f.Parameters.Get<bool>("useEmission") || l is ObjectLayer o && o.Objects.Any(x => x.Parameters.Get<bool>("useEmission")) || l is GroupLayer g && Walk(g)));
         return Walk(set.Stack);
     }
 

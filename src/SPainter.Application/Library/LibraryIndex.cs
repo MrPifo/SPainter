@@ -5,7 +5,7 @@ using SPainter.IO.Images;
 
 namespace SPainter.Application.Library;
 
-public enum LibraryKind { SmartMaterial, Material, TextureSet, Brush, Alpha, Hdri }
+public enum LibraryKind { SmartMaterial, Material, TextureSet, Brush, Alpha, Hdri, Decal }
 
 /// <summary>One shelf entry. <see cref="Data"/> holds what applying needs (spec, map paths, preset name).</summary>
 public sealed record LibraryItem(LibraryKind Kind, string Name, string Source, string Description)
@@ -84,6 +84,7 @@ public sealed class LibraryIndex : IDisposable
         foreach (var folder in new[] { LibraryPaths.BuiltInHdri, LibraryPaths.Hdri }.Where(Directory.Exists))
             foreach (var f in Directory.EnumerateFiles(folder, "*.hdr", SearchOption.AllDirectories))
                 items.Add(new LibraryItem(LibraryKind.Hdri, Path.GetFileNameWithoutExtension(f), f, folder == LibraryPaths.BuiltInHdri ? "Ships with SPainter" : "Your HDRI"));
+        foreach (var d in DecalLibrary.All()) items.Add(new LibraryItem(LibraryKind.Decal, d.Name, d.Key, d.Set));
         Items = items;
     }
 
@@ -133,14 +134,18 @@ public static partial class TextureSetScanner
 
     [GeneratedRegex(@"[_\-\s\.]?(\d+k|\d{3,4}px?)(?=[_\-\s\.]|$)", RegexOptions.IgnoreCase)] private static partial Regex ResolutionToken();
 
-    public static IEnumerable<LibraryItem> Scan(string root)
+    public static IEnumerable<LibraryItem> Scan(string root) =>
+        Directory.Exists(root) ? Group(Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)) : [];
+
+    /// <summary>Texture sets among image files. With <paramref name="plainAsColor"/> a file without a map name counts as base color.</summary>
+    public static IEnumerable<LibraryItem> Group(IEnumerable<string> files, bool plainAsColor = false)
     {
-        if (!Directory.Exists(root)) yield break;
         var groups = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var f in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Where(ImageFile.IsSupported))
+        foreach (var f in files.Where(ImageFile.IsSupported))
         {
             var name = Path.GetFileNameWithoutExtension(f);
             var (map, key) = Classify(name);
+            if (map == null && plainAsColor) map = "baseColorMap";
             if (map == null) continue;
             var groupKey = Path.Combine(Path.GetDirectoryName(f)!, key);
             if (!groups.TryGetValue(groupKey, out var maps)) groups[groupKey] = maps = [];

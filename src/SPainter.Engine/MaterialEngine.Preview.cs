@@ -52,7 +52,7 @@ public sealed partial class MaterialEngine
     }
     void Resample(GpuTexture source, GpuTexture target) => Upload.OneShot(_gpu, list =>
     {
-        list.SetComputeRootSignature(_rs);
+        Bind(list);
         list.SetPipelineState(_resample);
         source.ToSrv(list); target.ToUav(list);
         Dispatch(list, target.Size, source.Srv, target.Uav, (uint)target.Size, 0);

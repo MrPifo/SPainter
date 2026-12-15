@@ -35,7 +35,7 @@ public sealed unsafe partial class MaterialEngine
         Upload.OneShot(_gpu, list =>
         {
             _groundTex.ToUav(list);
-            list.SetComputeRootSignature(_rs);
+            Bind(list);
             list.SetPipelineState(_ground);
             var k = stackalloc uint[16];
             var f = (float*)k;

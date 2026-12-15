@@ -10,14 +10,16 @@ public sealed class AppState
 {
     public WindowPlacement? Window { get; set; }
     public List<string> Recent { get; set; } = [];
+    /// <summary>Every project ever opened or saved (start screen).</summary>
+    public List<string> Projects { get; set; } = [];
     /// <summary>Sections the user collapsed (see Controls/Section.cs).</summary>
     public HashSet<string> Collapsed { get; set; } = [];
 
-    /// <summary>Column widths, library height and 3D/UV split the user dragged. 0 = default from style.toml.</summary>
-    public double LeftWidth { get; set; }
-    public double RightWidth { get; set; }
-    public double LibraryHeight { get; set; }
+    /// <summary>Window areas as the user split them, null = default.</summary>
+    public List<SPainter.Core.Layout.Area>? Areas { get; set; }
     public double UvShare { get; set; }
+    /// <summary>The floating tool settings over the view, null = never moved.</summary>
+    public PanelPlace? ToolPanel { get; set; }
 
     /// <summary>Bit depths chosen in Settings > Textures. 0 = default (export template, behavior.toml).</summary>
     public int ExportBits { get; set; }
@@ -25,6 +27,8 @@ public sealed class AppState
     public int CacheMonoBits { get; set; }
     /// <summary>Largest map size the viewport computes, 0 = the set resolution. The export always uses the set resolution.</summary>
     public int PreviewSize { get; set; } = 4096;
+    /// <summary>Undo steps kept in Settings > Editing. 0 = default (limits.toml).</summary>
+    public int UndoSteps { get; set; }
 
     public static int MaxRecent { get; } = AppConfig.Behavior.App.RecentFiles;
     static readonly JsonStore<AppState> Store = new("state.json");
@@ -40,11 +44,26 @@ public sealed class AppState
         {
             s.Recent.RemoveAll(p => string.Equals(p, full, StringComparison.OrdinalIgnoreCase));
             s.Recent.Insert(0, full);
+            if (!s.Projects.Contains(full, StringComparer.OrdinalIgnoreCase)) s.Projects.Add(full);
             if (s.Recent.Count > MaxRecent) s.Recent.RemoveRange(MaxRecent, s.Recent.Count - MaxRecent);
         });
     }
 
     public static void RemoveRecent(string path) => Change(s => s.Recent.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase)));
+    /// <summary>Takes a project off the start screen and the recent list; the file stays.</summary>
+    public static void Forget(string path) => Change(s =>
+    {
+        s.Recent.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+        s.Projects.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+    });
+}
+
+/// <summary>Position and width of a floating panel inside its view; its height follows the content.</summary>
+public sealed class PanelPlace
+{
+    public double X { get; set; }
+    public double Y { get; set; }
+    public double Width { get; set; }
 }
 
 /// <summary>

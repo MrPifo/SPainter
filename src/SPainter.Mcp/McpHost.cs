@@ -36,6 +36,22 @@ public interface IAppBridge
     /// <summary>Paint stroke through normalized viewport points (x, y in 0..1 from top-left, pressure 0..1).</summary>
     string PaintStroke(IReadOnlyList<(float X, float Y, float Pressure)> points, bool erase);
     string PaintFill(float x, float y);
+    /// <summary>Particle bursts at normalized viewport points.</summary>
+    /// <summary>Paint stroke through UV points of the active texture set.</summary>
+    string PaintUvStroke(IReadOnlyList<(float X, float Y, float Pressure)> points, bool erase);
+    /// <summary>Stroke that copies from a viewport point (clone).</summary>
+    string CloneStroke(float fromX, float fromY, IReadOnlyList<(float X, float Y, float Pressure)> points);
+    /// <summary>Stencil image for later strokes, fixed on the screen ("" = none).</summary>
+    void SetStencil(string path, float scale, float x, float y);
+    /// <summary>Stroke that pulls the paint of the layer along.</summary>
+    string SmudgeStroke(IReadOnlyList<(float X, float Y, float Pressure)> points);
+    string Spray(IReadOnlyList<(float X, float Y)> points);
+    /// <summary>Surface under a normalized viewport point: position, normal and texture set. Null when nothing is there.</summary>
+    (System.Numerics.Vector3 Position, System.Numerics.Vector3 Normal, string? Set)? PickSurface(float x, float y);
+    /// <summary>Turns an object layer into a paint layer.</summary>
+    Core.Document.PaintLayer? ApplyObjects(Core.Document.ObjectLayer layer);
+    /// <summary>Text as a white-on-transparent image: file and height divided by width.</summary>
+    (string File, float Stretch) RenderText(string text);
     /// <summary>Brush settings as JSON (read) and partial update (write).</summary>
     string BrushJson();
     void SetBrush(string json);
@@ -84,6 +100,7 @@ public sealed class McpHost : IAsyncDisposable
             .WithTools<ViewportTools>()
             .WithTools<ExportTools>()
             .WithTools<PaintTools>()
+            .WithTools<ObjectTools>()
             .WithTools<BakeTools>()
             .WithTools<LibraryTools>()
             .WithResources<ProjectResources>();

@@ -6,10 +6,13 @@ tile-size = 64                     # Kachel beim Malen und Undo (px). Zweierpote
 max-dabs  = 4096                   # Pinselabdrücke pro GPU-Durchlauf. 256 bis 65536
 
 [layers]
+max-dropped-sets = 16              # Texture-Sets pro Drag & Drop aufs Fenster. 1 bis 64
 max-depth = 4                      # Ebenen ineinander (Gruppen, Masken). 1 bis 8
 
 [engine]
 fill-slots       = 512             # Plätze für Fill-Layer mit Bildern pro Durchlauf. 64 bis 4096
+object-slots     = 2048            # Formen und Decals pro Durchlauf (gespiegelte zählen doppelt). 64 bis 16384
+path-point-slots = 16384           # Pfadpunkte pro Durchlauf. 256 bis 262144
 bake-band-pixels = 2097152         # Pixel pro Bake-Schritt. Kleiner = flüssigere UI, langsamerer Bake. 65536 bis 16777216
 ao-band-pixels   = 1048576         # Wie oben für AO. 65536 bis 16777216
 
@@ -24,6 +27,7 @@ irradiance-size    = 32            # Würfel für diffuses Licht (px). Zweierpot
 specular-mips      = 6             # Rauheits-Stufen der Spiegelungen. 2 bis 7
 specular-samples   = 1024          # Stichproben pro Pixel. 64 bis 4096
 irradiance-samples = 2048          # Stichproben pro Pixel. 64 bis 8192
+default-sky        = "HDRI_Park"   # Himmel beim ersten Start (Name der Datei ohne .hdr)
 max-hdri-width     = 2048          # Breitere HDRIs werden verkleinert (px). 512 bis 8192
 
 [viewport]

@@ -5,10 +5,10 @@
              x:Class="SPainter.App.Views.LayersView"
              x:DataType="vm:LayersToolViewModel">
   <DockPanel>
-    <Border DockPanel.Dock="Top" Classes="panelHeader">
+    <Border x:Name="TitleBar" DockPanel.Dock="Top" Classes="panelHeader">
       <Grid ColumnDefinitions="*,Auto">
         <TextBlock Classes="title" Text="Layers" />
-        <StackPanel Grid.Column="1" Orientation="Horizontal">
+        <StackPanel x:Name="Actions" Grid.Column="1" Orientation="Horizontal">
           <ctl:AccentButton x:Name="AddButton" Classes="flat" Size="Small" Icon="plus" ToolTip.Tip="Add layer or mask" />
           <ctl:AccentButton Classes="flat" Size="Small" Icon="trash" Command="{Binding RemoveCommand}" ToolTip.Tip="Delete selected layer or mask" />
         </StackPanel>
@@ -21,7 +21,7 @@
             <ctl:AccentButton Classes="flat narrow" Size="Small" Icon="chevron-down" AlternateIcon="chevron-right" UseAlternateIcon="{Binding IsCollapsed}"
                               IsVisible="{Binding CanCollapse}" Command="{Binding ToggleCommand}" ToolTip.Tip="Show or hide effects and group content" />
             <Border Grid.Column="1" Classes.effectGuide="{Binding IsEffect}">
-              <ctl:ListRow Classes.effect="{Binding IsEffect}" ShowToggle="True" UseEye="True" IsOn="{Binding Visible}" Icon="{Binding Icon}" Title="{Binding Name}" Detail="{Binding Detail}" />
+              <ctl:ListRow Classes.effect="{Binding IsEffect}" Classes.linked="{Binding IsLink}" ShowToggle="True" UseEye="True" IsOn="{Binding Visible}" Icon="{Binding Icon}" Title="{Binding Name}" Detail="{Binding Detail}" />
             </Border>
           </Grid>
         </DataTemplate>

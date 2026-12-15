@@ -60,12 +60,19 @@ struct BrushParams
     float3 CamPos; float Bias;
     float3 CamRight; float OpacityValue;
     float3 CamUp; uint UvSpace;
-    float3 CamFwd; float Pad1;
+    float3 CamFwd; uint T4;
     // Fill
     uint Ids; uint Nearest; uint Islands; uint FillMode;
-    uint FillPart; uint FillTriangle; uint FillIsland; uint Pad2;
+    uint FillPart; uint FillTriangle; uint FillIsland; uint S4;
+    uint T5; uint S5; uint SpecularFlow; uint Pad1;
+    float3 Specular; float Pad2;
 };
-struct BrushConstants { uint Brush; uint Dabs; uint Pad0; uint Pad1; };
+struct BrushConstants
+{
+    uint Brush; uint Dabs; uint SrcColor; uint SrcRough; float3 BoundsCenter; float BoundsRadius; // sphere around the dabs
+    uint SrcMetal; float TanHalf; float2 SrcCenter; float2 SrcHalf; // screen source (stencil, clone), units of half the screen height
+    uint Smudge; uint Pad0; float3 SmudgeDelta; // world movement of the brush since the last dab
+};
 ConstantBuffer<BrushConstants> BC : register(b0);
 
 float4 Over(float4 s, float3 v, float k) // straight-alpha "over": new value with coverage k on top of s
@@ -101,11 +108,32 @@ void Apply(BrushParams B, uint2 px, float k)
     bool erase = B.Mode == 1;
     if (B.Channels & 1) c = erase ? float4(c.rgb, c.a * (1 - k)) : Over(c, B.Color, k);
     if (B.Channels & 2) m.xy = erase ? float2(m.x, m.y * (1 - k)) : Over1(m.xy, B.Rough, k);
-    if (B.Channels & 4) m.zw = erase ? float2(m.z, m.w * (1 - k)) : Over1(m.zw, B.Metal, k);
+    if (B.SpecularFlow)
+    {
+        if ((B.Channels & 4) && B.T5 != NoTexture) // the metallic channel paints the specular color here
+        {
+            Texture2D<float4> s5 = ResourceDescriptorHeap[B.S5];
+            RWTexture2D<float4> t5 = ResourceDescriptorHeap[B.T5];
+            t5[px] = erase ? float4(s5[px].rgb, s5[px].a * (1 - k)) : Over(s5[px], B.Specular, k);
+        }
+    }
+    else if (B.Channels & 4) m.zw = erase ? float2(m.z, m.w * (1 - k)) : Over1(m.zw, B.Metal, k);
     if (B.Channels & 8) h.xy = erase ? float2(h.x, h.y * (1 - k)) : Over1(h.xy, B.Height, k);
     if (B.Channels & 32) h.zw = erase ? float2(h.z, h.w * (1 - k)) : Over1(h.zw, B.OpacityValue, k);
     if (B.Channels & 16) e = erase ? float4(e.rgb, e.a * (1 - k)) : Over(e, B.Emission, k);
     t0[px] = c; t1[px] = m; t2[px] = h; t3[px] = e;
+    if (erase && B.T4 != NoTexture) // applied decal normal
+    {
+        Texture2D<float4> s4 = ResourceDescriptorHeap[B.S4];
+        RWTexture2D<float4> t4 = ResourceDescriptorHeap[B.T4];
+        t4[px] = float4(s4[px].xyz, s4[px].w * (1 - k));
+    }
+    if (erase && B.T5 != NoTexture && !B.SpecularFlow) // applied specular level
+    {
+        Texture2D<float4> s5 = ResourceDescriptorHeap[B.S5];
+        RWTexture2D<float4> t5 = ResourceDescriptorHeap[B.T5];
+        t5[px] = float4(s5[px].x, s5[px].y * (1 - k), 0, 0);
+    }
 }
 
 void MarkTile(BrushParams B, uint2 px)
@@ -113,6 +141,67 @@ void MarkTile(BrushParams B, uint2 px)
     RWByteAddressBuffer flags = ResourceDescriptorHeap[B.Flags];
     uint tile = (px.y / B.TileSize) * B.TilesPerRow + px.x / B.TileSize;
     flags.Store(tile * 4, 1);
+}
+
+/// Edge length of one texel on the surface: the closest neighbor with its own position (dilated borders repeat one).
+float TexelSize(Texture2D<float4> posMap, uint2 px, float3 p, uint size)
+{
+    int2 offsets[4] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1) };
+    float best = 1e30;
+    for (uint i = 0; i < 4; i++)
+    {
+        float4 q = posMap[uint2(clamp(int2(px) + offsets[i], 0, int(size) - 1))];
+        float d = length(q.xyz - p);
+        if (q.w > 0 && d > 1e-7) best = min(best, d);
+    }
+    return best < 1e30 ? best : 0;
+}
+
+// ---------- Smudge: pulls what is painted along with the brush ----------
+float3 Neighbor(Texture2D<float4> posMap, int2 px, int2 step, float3 p, float texel, uint size)
+{
+    float4 a = posMap[uint2(clamp(px + step, 0, int(size) - 1))];
+    if (a.w > 0 && length(a.xyz - p) < 4 * texel) return a.xyz - p;
+    float4 b = posMap[uint2(clamp(px - step, 0, int(size) - 1))];
+    return b.w > 0 && length(b.xyz - p) < 4 * texel ? p - b.xyz : 0;
+}
+float2 MixPair(float2 a, float2 b, float t) // (value, coverage) pairs blend premultiplied
+{
+    float cover = lerp(a.y, b.y, t);
+    return cover > 1e-5 ? float2(lerp(a.x * a.y, b.x * b.y, t) / cover, cover) : float2(a.x, 0);
+}
+float4 MixColor(float4 a, float4 b, float t)
+{
+    float cover = lerp(a.a, b.a, t);
+    return cover > 1e-5 ? float4(lerp(a.rgb * a.a, b.rgb * b.a, t) / cover, cover) : float4(a.rgb, 0);
+}
+void Smear(BrushParams B, uint2 px, Texture2D<float4> posMap, float3 p, float strength, float texel)
+{
+    // Where on the texture was the surface point the brush comes from? Solved in the texel's own tangent plane.
+    float3 pu = Neighbor(posMap, int2(px), int2(1, 0), p, texel, B.Size), pv = Neighbor(posMap, int2(px), int2(0, 1), p, texel, B.Size);
+    float uu = dot(pu, pu), uv = dot(pu, pv), vv = dot(pv, pv), det = uu * vv - uv * uv;
+    if (det <= 1e-24) return;
+    float du = dot(pu, BC.SmudgeDelta), dv = dot(pv, BC.SmudgeDelta);
+    float2 offset = float2(du * vv - dv * uv, dv * uu - du * uv) / det;
+    float2 from = px + 0.5 - offset;
+    if (any(from < 0) || any(from >= B.Size) || posMap[uint2(from)].w <= 0) return;
+    float2 at = from / B.Size;
+    if (B.Mode >= 2)
+    {
+        Texture2D<float> s = ResourceDescriptorHeap[B.S0];
+        RWTexture2D<float> t = ResourceDescriptorHeap[B.T0];
+        t[px] = lerp(s[px], s.SampleLevel(LinearClamp, at, 0), strength);
+        return;
+    }
+    uint sources[6] = { B.S0, B.S1, B.S2, B.S3, B.S4, B.S5 }, targets[6] = { B.T0, B.T1, B.T2, B.T3, B.T4, B.T5 };
+    for (uint i = 0; i < 6; i++)
+    {
+        if ((i == 4 && B.T4 == NoTexture) || (i == 5 && B.T5 == NoTexture)) break;
+        Texture2D<float4> s = ResourceDescriptorHeap[NonUniformResourceIndex(sources[i])];
+        RWTexture2D<float4> t = ResourceDescriptorHeap[NonUniformResourceIndex(targets[i])];
+        float4 a = s[px], b = s.SampleLevel(LinearClamp, at, 0);
+        t[px] = i == 5 && !B.SpecularFlow ? float4(MixPair(a.xy, b.xy, strength), 0, 0) : i == 1 || i == 2 ? float4(MixPair(a.xy, b.xy, strength), MixPair(a.zw, b.zw, strength)) : MixColor(a, b, strength);
+    }
 }
 
 [RootSignature(SP_RS)] [numthreads(8, 8, 1)]
@@ -131,11 +220,13 @@ void CSDabs(uint3 id : SV_DispatchThreadID)
     float camDist = length(toCam);
     // 2D UV view: dabs live in UV space (center.xy = UV, radius in UV units), no facing or occlusion test.
     float2 texUv = float2((px.x + 0.5) / B.Size, 1 - (px.y + 0.5) / B.Size);
+    if (distance(B.UvSpace ? float3(texUv, 0) : p.xyz, BC.BoundsCenter) > BC.BoundsRadius) return; // out of reach of every dab
     if (!B.UvSpace && dot(n, toCam / camDist) < 0.02) return; // only surfaces facing the camera
     StructuredBuffer<Dab> dabs = ResourceDescriptorHeap[BC.Dabs];
     RWTexture2D<float> covTex = ResourceDescriptorHeap[B.Cov];
     float cov = covTex[px], start = cov;
     int visible = -1; // -1 unknown, 0 hidden, 1 visible
+    float texel = B.UvSpace ? 1.0 / B.Size : TexelSize(posMap, px, p.xyz, B.Size);
     for (uint i = 0; i < B.DabCount; i++)
     {
         Dab d = dabs[i];
@@ -151,7 +242,11 @@ void CSDabs(uint3 id : SV_DispatchThreadID)
             float2 uv = float2(xy.x, -xy.y) * 0.5 + 0.5;
             a = any(uv < 0) || any(uv > 1) ? 0 : alpha.SampleLevel(LinearClamp, uv, 0);
         }
-        else a = saturate((1 - length(xy)) / max(1 - B.Hardness, 1e-3));
+        else // the edge always fades over about two texels, so hard brushes do not show stair steps
+        {
+            float feather = min(2 * texel / d.Radius, 1);
+            a = saturate((1 - length(xy)) / max(max(1 - B.Hardness, feather), 1e-3));
+        }
         if (a <= 0) continue;
         if (B.Occlusion && !B.UvSpace && visible < 0)
         {
@@ -166,8 +261,30 @@ void CSDabs(uint3 id : SV_DispatchThreadID)
         cov = cov + (1 - cov) * saturate(a * d.Flow);
     }
     if (cov == start) return;
+    float strength = B.Opacity * cov;
+    if (BC.Smudge) // the coverage of this one dab only: every dab pulls again
+    {
+        covTex[px] = 0;
+        Smear(B, px, posMap, p.xyz, saturate(strength * 0.7), texel); // below 1: leaves a trail instead of only carrying
+        MarkTile(B, px);
+        return;
+    }
+    if (BC.SrcColor != NoTexture && !B.UvSpace) // paint with the picture behind the brush
+    {
+        float3 rel = p.xyz - B.CamPos;
+        float2 screen = float2(dot(rel, B.CamRight), dot(rel, B.CamUp)) / (dot(rel, B.CamFwd) * BC.TanHalf);
+        float2 uv = (screen - BC.SrcCenter) / BC.SrcHalf * float2(0.5, -0.5) + 0.5;
+        if (any(uv < 0) || any(uv > 1)) return;
+        Texture2D<float4> src = ResourceDescriptorHeap[BC.SrcColor];
+        float4 c = src.SampleLevel(LinearClamp, uv, 0);
+        B.Color = SrgbToLinear(c.rgb);
+        strength *= c.a;
+        if (BC.SrcRough != NoTexture) { Texture2D<float4> t = ResourceDescriptorHeap[BC.SrcRough]; B.Rough = SrgbToLinear(t.SampleLevel(LinearClamp, uv, 0).rgb).r; if (B.SpecularFlow) B.Rough = 1 - B.Rough; }
+        if (BC.SrcMetal != NoTexture) { Texture2D<float4> t = ResourceDescriptorHeap[BC.SrcMetal]; B.Specular = SrgbToLinear(t.SampleLevel(LinearClamp, uv, 0).rgb); B.Metal = B.Specular.r; }
+        if (strength <= 0) return;
+    }
     covTex[px] = cov;
-    Apply(B, px, B.Opacity * cov);
+    Apply(B, px, strength);
     MarkTile(B, px);
 }
 

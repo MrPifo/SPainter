@@ -31,9 +31,10 @@
       <ctl:ChoiceField Label="{Binding Label}" ItemsSource="{Binding Options}" SelectedItem="{Binding Selected}" ToolTip.Tip="{Binding Description}" />
     </DataTemplate>
     <DataTemplate DataType="vm:ToggleGroupViewModel">
-      <ItemsControl ItemsSource="{Binding Toggles}" Margin="0,3">
+      <Border Classes="segments" Margin="0,3">
+      <ItemsControl ItemsSource="{Binding Toggles}">
         <ItemsControl.ItemsPanel>
-          <ItemsPanelTemplate><WrapPanel ItemSpacing="4" LineSpacing="4" /></ItemsPanelTemplate>
+          <ItemsPanelTemplate><ctl:SegmentPanel /></ItemsPanelTemplate>
         </ItemsControl.ItemsPanel>
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="vm:ToggleViewModel">
@@ -41,6 +42,7 @@
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
+      </Border>
     </DataTemplate>
     <DataTemplate DataType="vm:MaskHeaderViewModel">
       <Grid ColumnDefinitions="*,Auto" Margin="0,10,0,2">
@@ -61,6 +63,15 @@
     <DataTemplate DataType="vm:BreakupViewModel">
       <ctl:MaskField Mode="Breakup" AllowNone="True" Title="{Binding Title}" Detail="{Binding Detail}" Preview="{Binding Preview}" Icon="{Binding Icon}"
                      Picked="{Binding PickCommand}" Margin="0,2,0,6" ToolTip.Tip="Generator that shapes the breakup. Click to choose another one" />
+    </DataTemplate>
+    <DataTemplate DataType="vm:TextRowViewModel">
+      <Grid ColumnDefinitions="Auto,*" Margin="0,3">
+        <TextBlock Text="{Binding Label}" Width="96" VerticalAlignment="Center" />
+        <TextBox Grid.Column="1" Classes="compact" Text="{Binding Value}" />
+      </Grid>
+    </DataTemplate>
+    <DataTemplate DataType="vm:ActionViewModel">
+      <ctl:AccentButton Size="Small" Content="{Binding Label}" Command="{Binding RunCommand}" HorizontalAlignment="Left" Margin="0,4" ToolTip.Tip="{Binding Description}" />
     </DataTemplate>
     <DataTemplate DataType="vm:AddEffectViewModel">
       <ctl:MaskField Mode="Effect" Title="Add effect" Picked="{Binding PickCommand}" Margin="0,8,0,6" ToolTip.Tip="Adds a generator or filter on top of the mask" />

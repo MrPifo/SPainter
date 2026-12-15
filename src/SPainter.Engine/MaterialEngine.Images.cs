@@ -1,3 +1,4 @@
+using System.Numerics;
 using SPainter.Core.Config;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
@@ -17,7 +18,8 @@ public sealed unsafe partial class MaterialEngine
     struct FillExtra
     {
         public uint ColorMap, RoughMap, MetalMap, NormalMap, HeightMap, AoMap, EmissionMap, OpacityMap;
-        public uint Projection; public float Tiling, Sharpness, NormalStrength, OpacityValue; public uint NormalFlipY; public float Pad0, Pad1;
+        public uint Projection; public float Tiling, Sharpness, NormalStrength, OpacityValue; public uint NormalFlipY; public float Variation, VariationScale;
+        public Vector3 SpecularColor; public uint SpecularMap;
     }
 
     static readonly int FillSlots = AppConfig.Limits.Engine.FillSlots;
@@ -106,6 +108,7 @@ public sealed unsafe partial class MaterialEngine
             _fillExtraSrv = _fillExtra.Srv(_gpu, sizeof(FillExtra), FillSlots);
         }
         var slot = _fillSlot++ % FillSlots;
+        var specular = v.GetColor("specularColor");
         ((FillExtra*)_fillExtra.Ptr)[slot] = new FillExtra
         {
             ColorMap = ImageSrv(v.Get<string>("baseColorMap")), RoughMap = ImageSrv(v.Get<string>("roughnessMap")), MetalMap = ImageSrv(v.Get<string>("metallicMap")),
@@ -113,6 +116,8 @@ public sealed unsafe partial class MaterialEngine
             EmissionMap = ImageSrv(v.Get<string>("emissionMap")), OpacityMap = ImageSrv(v.Get<string>("opacityMap")),
             Projection = v.Get<string>("projection") == "Triplanar" ? 1u : 0u, Tiling = v.GetFloat("tiling"), Sharpness = v.GetFloat("triplanarBlend"),
             NormalStrength = v.GetFloat("normalStrength"), OpacityValue = v.GetFloat("opacityValue"), NormalFlipY = v.Get<bool>("normalFlipY") ? 1u : 0u,
+            Variation = v.GetFloat("roughnessVariation"), VariationScale = v.GetFloat("variationScale"),
+            SpecularColor = new(specular.R, specular.G, specular.B), SpecularMap = ImageSrv(v.Get<string>("specularMap")),
         };
         return slot;
     }

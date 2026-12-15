@@ -2,6 +2,7 @@ using System.Numerics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SPainter.App.Services;
+using SPainter.Application.Library;
 using SPainter.Application.Painting;
 using SPainter.Core.Document;
 using SPainter.Core.Parameters;
@@ -23,7 +24,6 @@ public sealed partial class BrushToolViewModel : ObservableObject
     [ObservableProperty] public partial PaintTool Tool { get; set; } = PaintTool.Navigate;
     [ObservableProperty] public partial IReadOnlyList<string> Presets { get; set; } = [];
     [ObservableProperty] public partial string? Preset { get; set; }
-    [ObservableProperty] public partial IReadOnlyList<string> Alphas { get; set; } = [];
     [ObservableProperty] public partial string? Alpha { get; set; } = RoundAlpha;
     [ObservableProperty] public partial double Size { get; set; } = 40;
     [ObservableProperty] public partial double Hardness { get; set; } = 0.6;
@@ -31,6 +31,7 @@ public sealed partial class BrushToolViewModel : ObservableObject
     [ObservableProperty] public partial double Opacity { get; set; } = 1;
     [ObservableProperty] public partial double Spacing { get; set; } = 0.12;
     [ObservableProperty] public partial double SizeJitter { get; set; }
+    /// <summary>Degrees each way (the preset stores 0..1 = 0..180).</summary>
     [ObservableProperty] public partial double AngleJitter { get; set; }
     [ObservableProperty] public partial double Smoothing { get; set; } = 0.3;
     [ObservableProperty] public partial bool PressureSize { get; set; } = true;
@@ -44,6 +45,15 @@ public sealed partial class BrushToolViewModel : ObservableObject
     [ObservableProperty] public partial string? ColorError { get; set; }
     [ObservableProperty] public partial double Roughness { get; set; } = 0.5;
     [ObservableProperty] public partial double Metallic { get; set; }
+    /// <summary>The project follows the specular workflow: specular color instead of metallic, smoothness instead of roughness.</summary>
+    [ObservableProperty] public partial bool IsSpecular { get; set; }
+    public string SpecularLabel => IsSpecular ? "Spec" : "Metal";
+    partial void OnIsSpecularChanged(bool value) => OnPropertyChanged(nameof(SpecularLabel));
+    public double Smoothness { get => 1 - Roughness; set => Roughness = Math.Round(1 - value, 4); }
+    partial void OnRoughnessChanged(double value) => OnPropertyChanged(nameof(Smoothness));
+    [ObservableProperty] public partial string SpecularHex { get; set; } = "#383838";
+    [ObservableProperty] public partial Avalonia.Media.Color SpecularSwatch { get; set; } = Avalonia.Media.Color.Parse("#383838");
+    partial void OnSpecularHexChanged(string value) { if (Avalonia.Media.Color.TryParse(value, out var c)) SpecularSwatch = c; }
     [ObservableProperty] public partial double HeightValue { get; set; }
     [ObservableProperty] public partial string EmissionHex { get; set; } = "#000000";
     [ObservableProperty] public partial Avalonia.Media.Color EmissionSwatch { get; set; } = Avalonia.Media.Colors.Black;
@@ -55,18 +65,74 @@ public sealed partial class BrushToolViewModel : ObservableObject
     [ObservableProperty] public partial string Target { get; set; } = "";
     [ObservableProperty] public partial string? ToolName { get; set; } = nameof(PaintTool.Navigate);
 
+    /// <summary>What the object tool places next.</summary>
+    [ObservableProperty] public partial string? NewShape { get; set; } = SurfaceObject.Circle;
+    public const string TextShape = "Text";
+    [ObservableProperty] public partial IReadOnlyList<string> Shapes { get; set; } = [];
+    [ObservableProperty] public partial string Text { get; set; } = "07";
+    public bool IsText => NewShape == TextShape;
+    public void ReloadShapes() => Shapes = [.. SurfaceObject.Shapes, TextShape, .. DecalLibrary.All().Select(d => d.Key)];
+    partial void OnNewShapeChanged(string? value) => OnPropertyChanged(nameof(IsText));
+
+    public static IReadOnlyList<string> ParticleKinds { get; } = Enum.GetNames<Application.Painting.ParticleKind>();
+    [ObservableProperty] public partial string? Particles { get; set; } = nameof(Application.Painting.ParticleKind.Spray);
+    [ObservableProperty] public partial double ParticleAmount { get; set; } = 80;
+    [ObservableProperty] public partial double ParticleGravity { get; set; } = 1;
+    [ObservableProperty] public partial double ParticleLength { get; set; } = 20;
+    public ParticleKind ParticleKind => Enum.TryParse<ParticleKind>(Particles, out var k) ? k : ParticleKind.Spray;
+    /// <summary>Each kind starts with values that look like its name.</summary>
+    partial void OnParticlesChanged(string? value)
+    {
+        (ParticleAmount, ParticleGravity, ParticleLength) = ParticleKind switch
+        {
+            ParticleKind.Rain => (14, 1, 24), ParticleKind.Drips => (12, 1.4, 60), ParticleKind.Sparks => (30, 0.25, 10), _ => (80, 0, 1),
+        };
+    }
+
+    /// <summary>Image the paint tool reveals, fixed on the screen. Position and size in half screen heights.</summary>
+    [ObservableProperty] public partial string Stencil { get; set; } = "";
+    [ObservableProperty] public partial double StencilScale { get; set; } = 0.5;
+    [ObservableProperty] public partial double StencilX { get; set; }
+    [ObservableProperty] public partial double StencilY { get; set; }
+    partial void OnStencilChanged(string value) => Changed?.Invoke();
+    partial void OnStencilScaleChanged(double value) => Changed?.Invoke();
+    partial void OnStencilXChanged(double value) => Changed?.Invoke();
+    partial void OnStencilYChanged(double value) => Changed?.Invoke();
+
     public event Action? Changed;
+
+    /// <summary>Picture of the brush (material on a sphere, one press on a plate).</summary>
+    [ObservableProperty] public partial Avalonia.Media.Imaging.Bitmap? Preview { get; set; }
+    bool _previewQueued;
+    static readonly HashSet<string> PreviewInputs = [nameof(Alpha), nameof(Hardness), nameof(Flow), nameof(Opacity), nameof(ColorHex), nameof(Roughness), nameof(Metallic), nameof(HeightValue), nameof(SpecularHex), nameof(IsSpecular),
+        nameof(EmissionHex), nameof(UseColor), nameof(UseRoughness), nameof(UseMetallic), nameof(UseHeight), nameof(UseEmission),
+        nameof(Spacing), nameof(SizeJitter), nameof(AngleJitter), nameof(FollowStroke), nameof(PressureSize), nameof(PressureFlow), nameof(Smoothing)];
+    protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.PropertyName != null && PreviewInputs.Contains(e.PropertyName)) QueuePreview();
+    }
+    void QueuePreview()
+    {
+        if (_previewQueued) return;
+        _previewQueued = true;
+        // Once after all changes of this moment (a preset sets many values).
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => { _previewQueued = false; Preview = BrushPreview.Render(ToSettings(), IsSpecular); }, Avalonia.Threading.DispatcherPriority.Background);
+    }
 
     public BrushToolViewModel()
     {
         ReloadPresets();
         Preset = "Round";
+        ReloadShapes();
+        QueuePreview();
     }
 
     public void ReloadPresets()
     {
-        Presets = BrushSettings.LoadPresets().Select(p => p.Name).ToList();
-        Alphas = [RoundAlpha, .. BrushAlphas.Names()];
+        // One list for the user: the presets, then every own stamp image that no preset uses yet.
+        var presets = BrushSettings.LoadPresets();
+        Presets = [.. presets.Select(p => p.Name), .. BrushAlphas.Names().Where(a => !presets.Any(p => p.Alpha == a || p.Name == a))];
     }
 
     public PaintTool CurrentTool => Tool;
@@ -76,7 +142,7 @@ public sealed partial class BrushToolViewModel : ObservableObject
     partial void OnToolChanged(PaintTool value)
     {
         ToolName = value.ToString();
-        foreach (var n in new[] { nameof(IsNavigate), nameof(IsPaint), nameof(IsErase), nameof(IsFill), nameof(IsPicker) }) OnPropertyChanged(n);
+        foreach (var n in new[] { nameof(IsNavigate), nameof(IsPaint), nameof(IsErase), nameof(IsFill), nameof(IsPicker), nameof(IsObject), nameof(IsParticles), nameof(IsClone), nameof(IsSmudge) }) OnPropertyChanged(n);
         Changed?.Invoke();
     }
 
@@ -85,18 +151,21 @@ public sealed partial class BrushToolViewModel : ObservableObject
     public bool IsErase => Tool == PaintTool.Erase;
     public bool IsFill => Tool == PaintTool.Fill;
     public bool IsPicker => Tool == PaintTool.Picker;
+    public bool IsObject => Tool == PaintTool.Object;
+    public bool IsParticles => Tool == PaintTool.Particles;
+    public bool IsClone => Tool == PaintTool.Clone;
+    public bool IsSmudge => Tool == PaintTool.Smudge;
     partial void OnToolNameChanged(string? value) { if (Enum.TryParse<PaintTool>(value, out var t) && t != Tool) Tool = t; }
     partial void OnSizeChanged(double value) => Changed?.Invoke();
 
     partial void OnPresetChanged(string? value)
     {
-        if (value == null || BrushSettings.LoadPresets().FirstOrDefault(p => p.Name == value) is not { } b) return;
+        if (value == null) return;
+        var b = BrushSettings.LoadPresets().FirstOrDefault(p => p.Name == value) ?? new BrushSettings { Name = value, Alpha = value }; // a stamp image
         Size = b.Size; Hardness = b.Hardness; Flow = b.Flow; Opacity = b.Opacity; Spacing = b.Spacing;
-        SizeJitter = b.SizeJitter; AngleJitter = b.AngleJitter; FollowStroke = b.FollowStroke; Smoothing = b.Smoothing;
-        PressureSize = b.PressureSize; PressureFlow = b.PressureFlow; Occlusion = b.Occlusion;
+        SizeJitter = b.SizeJitter; AngleJitter = Math.Round(b.AngleJitter * 180); FollowStroke = b.FollowStroke;
         Alpha = string.IsNullOrEmpty(b.Alpha) ? RoundAlpha : b.Alpha;
-        ColorHex = b.Color; Roughness = b.Roughness; Metallic = b.Metallic; HeightValue = b.Height; EmissionHex = b.Emission;
-        UseColor = b.UseColor; UseRoughness = b.UseRoughness; UseMetallic = b.UseMetallic; UseHeight = b.UseHeight; UseEmission = b.UseEmission;
+        // Material, pen pressure, smoothing and visibility are the user's settings and stay when the brush changes.
     }
 
     partial void OnColorHexChanged(string value)
@@ -115,6 +184,10 @@ public sealed partial class BrushToolViewModel : ObservableObject
     [RelayCommand] void Erase() => Toggle(PaintTool.Erase);
     [RelayCommand] void FillTool() => Toggle(PaintTool.Fill);
     [RelayCommand] void Picker() => Toggle(PaintTool.Picker);
+    [RelayCommand] void ObjectTool() => Toggle(PaintTool.Object);
+    [RelayCommand] void ParticleTool() => Toggle(PaintTool.Particles);
+    [RelayCommand] void CloneTool() => Toggle(PaintTool.Clone);
+    [RelayCommand] void SmudgeTool() => Toggle(PaintTool.Smudge);
     /// <summary>Clicking the active tool again goes back to navigating.</summary>
     void Toggle(PaintTool tool) => Tool = Tool == tool ? PaintTool.Navigate : tool;
 
@@ -131,9 +204,10 @@ public sealed partial class BrushToolViewModel : ObservableObject
     public BrushSettings ToSettings() => new()
     {
         Name = Preset ?? "Custom", Size = (float)Size, Hardness = (float)Hardness, Flow = (float)Flow, Opacity = (float)Opacity, Spacing = (float)Spacing,
-        SizeJitter = (float)SizeJitter, AngleJitter = (float)AngleJitter, FollowStroke = FollowStroke, Smoothing = (float)Smoothing,
+        SizeJitter = (float)SizeJitter, AngleJitter = (float)(AngleJitter / 180), FollowStroke = FollowStroke, Smoothing = (float)Smoothing,
         Alpha = Alpha == RoundAlpha ? "" : Alpha ?? "", PressureSize = PressureSize, PressureFlow = PressureFlow, Occlusion = Occlusion,
         Color = ColorError == null ? ColorHex : "#B0B0B0", Roughness = (float)Roughness, Metallic = (float)Metallic, Height = (float)HeightValue, Emission = EmissionHex,
+        Specular = Avalonia.Media.Color.TryParse(SpecularHex, out _) ? SpecularHex : "#383838",
         UseColor = UseColor, UseRoughness = UseRoughness, UseMetallic = UseMetallic, UseHeight = UseHeight, UseEmission = UseEmission,
     };
 
@@ -141,7 +215,7 @@ public sealed partial class BrushToolViewModel : ObservableObject
     public BrushMaterial ToMaterial(bool erase)
     {
         var s = ToSettings();
-        var c = s.ColorLinear; var e = s.EmissionLinear;
+        var c = s.ColorLinear; var e = s.EmissionLinear; var sp = s.SpecularLinear;
         var ch = PaintChannels.None;
         if (s.UseColor) ch |= PaintChannels.Color;
         if (s.UseRoughness) ch |= PaintChannels.Roughness;
@@ -150,7 +224,7 @@ public sealed partial class BrushToolViewModel : ObservableObject
         if (s.UseEmission) ch |= PaintChannels.Emission;
         return new BrushMaterial
         {
-            Color = new Vector3(c.R, c.G, c.B), Roughness = s.Roughness, Metallic = s.Metallic, Height = s.Height, Emission = new Vector3(e.R, e.G, e.B),
+            Color = new Vector3(c.R, c.G, c.B), Specular = new Vector3(sp.R, sp.G, sp.B), Roughness = s.Roughness, Metallic = s.Metallic, Height = s.Height, Emission = new Vector3(e.R, e.G, e.B),
             Channels = ch, Opacity = s.Opacity, Hardness = s.Hardness, Erase = erase, Occlusion = s.Occlusion, Alpha = AlphaTexture(s.Alpha),
         };
     }

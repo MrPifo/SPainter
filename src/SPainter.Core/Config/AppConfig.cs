@@ -31,10 +31,13 @@ public sealed class PaintLimits
 public sealed class LayerLimits
 {
     [In(1, 8)] public int MaxDepth { get; set; }
+    [In(1, 64)] public int MaxDroppedSets { get; set; }
 }
 public sealed class EngineLimits
 {
     [In(64, 4096)] public int FillSlots { get; set; }
+    [In(64, 16384)] public int ObjectSlots { get; set; }
+    [In(256, 262144)] public int PathPointSlots { get; set; }
     [In(65536, 16777216)] public int BakeBandPixels { get; set; }
     [In(65536, 16777216)] public int AoBandPixels { get; set; }
 }
@@ -51,6 +54,7 @@ public sealed class EnvironmentLimits
     [In(2, 7)] public int SpecularMips { get; set; }
     [In(64, 4096)] public int SpecularSamples { get; set; }
     [In(64, 8192)] public int IrradianceSamples { get; set; }
+    public string DefaultSky { get; set; } = "";
     [In(512, 8192)] public int MaxHdriWidth { get; set; }
 }
 public sealed class ViewportLimits
@@ -87,9 +91,14 @@ public sealed class ImageLimits
 public sealed class BehaviorConfig
 {
     public CameraBehavior Camera { get; set; } = null!;
+    public BrushBehavior Brush { get; set; } = null!;
     public View2dBehavior View2d { get; set; } = null!;
     public BakeBehavior Bake { get; set; } = null!;
     public AppBehavior App { get; set; } = null!;
+}
+public sealed class BrushBehavior
+{
+    [In(0, 400)] public float LazyRadius { get; set; }
 }
 public sealed class CameraBehavior
 {
@@ -103,6 +112,8 @@ public sealed class CameraBehavior
     [In(1, 3)] public float FrameMargin { get; set; }
     [In(-6.3, 6.3)] public float StartYaw { get; set; }
     [In(-1.5, 1.5)] public float StartPitch { get; set; }
+    [In(-6.3, 6.3)] public float PreviewYaw { get; set; }
+    [In(-1.5, 1.5)] public float PreviewPitch { get; set; }
     [In(0.1, 100)] public float StartDistance { get; set; }
 }
 public sealed class View2dBehavior
@@ -187,16 +198,16 @@ public sealed class SizeStyle
     [In(120, 220)] public double Picker { get; set; }
     [In(4, 24)] public double PickerRing { get; set; }
     [In(160, 600)] public double CardWidth { get; set; }
+    [In(300, 900)] public double PanelMax { get; set; }
+    [In(160, 480)] public double ProjectTile { get; set; }
+    [In(260, 520)] public double StartSide { get; set; }
     [In(18, 40)] public double Field { get; set; }
     [In(20, 48)] public double Header { get; set; }
     [In(18, 40)] public double IconButton { get; set; }
     [In(48, 160)] public double Tile { get; set; }
     [In(18, 40)] public double StatusBar { get; set; }
     [In(56, 200)] public double InlineField { get; set; }
-    [In(220, 480)] public double LeftPanel { get; set; }
-    [In(240, 520)] public double RightPanel { get; set; }
-    [In(200, 800)] public double CenterMin { get; set; }
-    [In(120, 800)] public double Library { get; set; }
+    [In(60, 400)] public double AreaMin { get; set; }
 }
 public sealed class ButtonStyle
 {

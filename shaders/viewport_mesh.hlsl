@@ -11,7 +11,7 @@ struct DrawConstants
     uint FrameCb; uint Vertices; uint ColorMap; uint MaterialMap;
     uint NormalMap; uint EmissionMap; uint HeightMap; uint BakeMap;
     float3 BaseColor; float Metallic;
-    float Roughness; float Specular; float Occlusion; float Pad2;
+    float Roughness; float Specular; float Occlusion; uint SpecularMap; // NoTexture in metallic projects
     float3 Emission; float Pad3;
     uint ThickMap; uint IdMap; uint BentMap; uint BakedMap;
 };
@@ -39,6 +39,7 @@ float4 PSMain(VsOut i, bool front : SV_IsFrontFace) : SV_Target
 {
     ConstantBuffer<FrameData> f = ResourceDescriptorHeap[Draw.FrameCb];
     Surface s;
+    s.SpecColor = 0;
     float3 N = normalize(i.Normal) * (front ? 1 : -1);
     if (Draw.ColorMap != NoTexture)
     {
@@ -50,6 +51,11 @@ float4 PSMain(VsOut i, bool front : SV_IsFrontFace) : SV_Target
         float4 m = materialMap.Sample(AnisoClamp, tc);
         s.BaseColor = colorMap.Sample(AnisoClamp, tc).rgb;
         s.PerceptualRoughness = m.x; s.Metallic = m.y; s.Specular = m.z; s.Occlusion = m.w;
+        if (Draw.SpecularMap != NoTexture)
+        {
+            Texture2D<float4> specularMap = ResourceDescriptorHeap[Draw.SpecularMap];
+            s.SpecColor = float4(specularMap.Sample(AnisoClamp, tc).rgb, 1);
+        }
         s.Emission = emissionMap.Sample(AnisoClamp, tc).rgb;
         // Baked mesh AO (bake map x) on top of the material AO, viewport only.
         if (Draw.BakeMap != NoTexture)
@@ -70,8 +76,8 @@ float4 PSMain(VsOut i, bool front : SV_IsFrontFace) : SV_Target
             switch (f.ViewMode)
             {
                 case 1: return float4(s.BaseColor, 1);
-                case 2: return float4(m.xxx, 1);
-                case 3: return float4(m.yyy, 1);
+                case 2: return float4(Draw.SpecularMap != NoTexture ? 1 - m.xxx : m.xxx, 1);
+                case 3: return float4(Draw.SpecularMap != NoTexture ? s.SpecColor.rgb : m.yyy, 1);
                 case 4: return float4(tn * 0.5 + 0.5, 1);
                 case 5: return float4((heightMap.Sample(LinearClamp, tc) * 0.5 + 0.5).xxx, 1);
                 case 6: return float4(s.Emission, 1);

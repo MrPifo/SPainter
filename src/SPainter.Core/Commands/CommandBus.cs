@@ -17,9 +17,11 @@ public sealed class CommandBus
     CompositeCommand? _interaction;
 
     public Project Project { get; }
-    public int UndoLimit { get; init; } = AppConfig.Limits.History.UndoSteps;
+    public int UndoLimit { get; set; } = AppConfig.Limits.History.UndoSteps;
     public int JournalSize { get; init; } = 100;
     public event Action<ChangeSet>? Changed;
+    /// <summary>The undo or redo list changed, also by commands that leave the document alone (brush settings).</summary>
+    public event Action? HistoryChanged;
 
     public CommandBus(Project project) => Project = project;
 
@@ -98,6 +100,7 @@ public sealed class CommandBus
         var ctx = new CommandContext(Project);
         c.Undo(ctx);
         _redo.Push(c);
+        HistoryChanged?.Invoke();
         Publish(ctx, CommandOrigin.Ui, c.Label, ChangeKind.Undo);
         return true;
     }
@@ -110,6 +113,7 @@ public sealed class CommandBus
         var ctx = new CommandContext(Project);
         c.Execute(ctx);
         _undo.Add(c);
+        HistoryChanged?.Invoke();
         Publish(ctx, CommandOrigin.Ui, c.Label, ChangeKind.Redo);
         return true;
     }
@@ -118,7 +122,8 @@ public sealed class CommandBus
     {
         _redo.Clear();
         _undo.Add(c);
-        if (_undo.Count > UndoLimit) _undo.RemoveAt(0);
+        if (_undo.Count > UndoLimit) _undo.RemoveRange(0, _undo.Count - UndoLimit);
+        HistoryChanged?.Invoke();
     }
 
     void Publish(CommandContext ctx, CommandOrigin origin, string label, ChangeKind kind)

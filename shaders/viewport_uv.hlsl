@@ -10,7 +10,7 @@ struct UvConstants
     uint Emission; uint Height; uint Bake; uint Thick;
     uint Id; uint Pos; uint Vertices; uint Mode;
     float2 Pan; float Zoom; float Aspect;
-    uint Bent; uint Baked; uint Pad1; uint Pad2;
+    uint Bent; uint Baked; uint SpecularMap; uint Pad2;
 };
 ConstantBuffer<UvConstants> U : register(b0);
 
@@ -46,8 +46,10 @@ float4 PSUvBackground(FsOut i) : SV_Target
     float4 m = material.Sample(LinearClamp, tc);
     switch (U.Mode)
     {
-        case 2: return float4(m.xxx, 1);
-        case 3: return float4(m.yyy, 1);
+        case 2: return float4(U.SpecularMap != NoTexture ? 1 - m.xxx : m.xxx, 1);
+        case 3:
+            if (U.SpecularMap != NoTexture) { Texture2D<float4> s = ResourceDescriptorHeap[U.SpecularMap]; return float4(s.Sample(LinearClamp, tc).rgb, 1); }
+            return float4(m.yyy, 1);
         case 4: { Texture2D<float4> n = ResourceDescriptorHeap[U.Normal]; return float4(n.Sample(LinearClamp, tc).xyz * 0.5 + 0.5, 1); }
         case 5: { Texture2D<float> ht = ResourceDescriptorHeap[U.Height]; return float4((ht.Sample(LinearClamp, tc) * 0.5 + 0.5).xxx, 1); }
         case 6: { Texture2D<float4> e = ResourceDescriptorHeap[U.Emission]; return float4(e.Sample(LinearClamp, tc).rgb, 1); }

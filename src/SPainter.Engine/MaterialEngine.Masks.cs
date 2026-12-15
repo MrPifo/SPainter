@@ -113,7 +113,7 @@ public sealed unsafe partial class MaterialEngine
         k[28] = space.Thickness; k[29] = space.Ids; k[30] = extra.Srv; k[31] = extra.Slot;
         list.SetPipelineState(pso);
         list.SetComputeRoot32BitConstants(0, 32, k, 0);
-        list.Dispatch((uint)(space.Size + 7) / 8, (uint)(space.Size + 7) / 8, 1);
+        Groups(list, space.Size);
         list.ResourceBarrierUnorderedAccessView(dst.Resource);
     }
 
@@ -129,7 +129,7 @@ public sealed unsafe partial class MaterialEngine
         var image = type.Category == MaskCategory.Images ? ImageSrv(bag.Get<string>("image")) : NoTexture;
         Upload.OneShot(_gpu, list =>
         {
-            list.SetComputeRootSignature(_rs);
+            Bind(list);
             _sharedSlot = 0;
             t.Position.ToUav(list); t.Normal.ToUav(list);
             list.SetPipelineState(_previewPlane!);

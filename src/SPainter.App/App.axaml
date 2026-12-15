@@ -12,7 +12,7 @@
     </ResourceDictionary>
   </Application.Resources>
   <Application.Styles>
-    <sty:FluentAvaloniaTheme PreferUserAccentColor="False" CustomAccentColor="#37604F" PreferSystemTheme="False" />
+    <sty:FluentAvaloniaTheme PreferUserAccentColor="False" CustomAccentColor="#007B7E" PreferSystemTheme="False" />
     <StyleInclude Source="avares://SPainter/Theme/Styles.axaml" />
   </Application.Styles>
 </Application>

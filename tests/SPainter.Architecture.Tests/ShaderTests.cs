@@ -20,6 +20,19 @@ public class ShaderTests
     [InlineData("CSPreviewPlane")]
     public void CompositeMaskShaders_Compile(string entry) => Assert.NotEmpty(Library().Get("composite.hlsl", entry, DxcShaderStage.Compute).Bytecode);
 
+    [Theory]
+    [InlineData("CSDabs")]
+    [InlineData("CSFill")]
+    public void PaintShaders_Compile(string entry) => Assert.NotEmpty(Library().Get("paint.hlsl", entry, DxcShaderStage.Compute).Bytecode);
+
+    [Theory]
+    [InlineData("adjust.hlsl", "CSAdjust")]
+    [InlineData("objects.hlsl", "CSObject")]
+    [InlineData("objects.hlsl", "CSObjectPaint")]
+    [InlineData("composite.hlsl", "CSLayerPaint")]
+    [InlineData("composite.hlsl", "CSLayerFill")]
+    public void LayerShaders_Compile(string file, string entry) => Assert.NotEmpty(Library().Get(file, entry, DxcShaderStage.Compute).Bytecode);
+
     [Fact]
     public void EveryGeneratorCategory_Compiles()
     {

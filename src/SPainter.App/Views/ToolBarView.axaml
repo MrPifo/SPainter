@@ -4,15 +4,14 @@
              xmlns:ctl="using:SPainter.App.Controls"
              x:Class="SPainter.App.Views.ToolBarView"
              x:DataType="vm:BrushToolViewModel">
-  <Border Classes="toolStrip">
-    <WrapPanel ItemSpacing="4" LineSpacing="4">
-      <ctl:AccentButton Size="Small" Icon="pencil" Accent="{DynamicResource AccentColor}" IsToggle="True" ToggleOnClick="False" IsChecked="{Binding IsPaint, Mode=OneWay}" Command="{Binding PaintCommand}" ToolTip.Tip="Paint" />
-      <ctl:AccentButton Size="Small" Icon="eraser" Accent="{DynamicResource AccentColor}" IsToggle="True" ToggleOnClick="False" IsChecked="{Binding IsErase, Mode=OneWay}" Command="{Binding EraseCommand}" ToolTip.Tip="Erase" />
-      <ctl:AccentButton Size="Small" Icon="square" Accent="{DynamicResource AccentColor}" IsToggle="True" ToggleOnClick="False" IsChecked="{Binding IsFill, Mode=OneWay}" Command="{Binding FillToolCommand}" ToolTip.Tip="Polygon fill" />
-      <ctl:AccentButton Size="Small" Icon="search" Accent="{DynamicResource AccentColor}" IsToggle="True" ToggleOnClick="False" IsChecked="{Binding IsPicker, Mode=OneWay}" Command="{Binding PickerCommand}" ToolTip.Tip="Color picker" />
-      <ctl:ParameterRow Classes="inline" Margin="14,0,0,0" Label="Size" Minimum="1" Maximum="500" Value="{Binding Size}" />
-      <ctl:ParameterRow Classes="inline" Margin="10,0,0,0" Label="Flow" Minimum="0" Maximum="1" Value="{Binding Flow}" />
-      <ctl:ParameterRow Classes="inline" Margin="10,0,0,0" Label="Hardness" Minimum="0" Maximum="1" Value="{Binding Hardness}" />
-    </WrapPanel>
-  </Border>
+  <StackPanel Spacing="3">
+    <ctl:AccentButton Size="Small" Icon="pencil" Accent="{DynamicResource AccentColor}" IsToggle="True" ToggleOnClick="False" IsChecked="{Binding IsPaint, Mode=OneWay}" Command="{Binding PaintCommand}" ToolTip.Tip="Paint" />
+    <ctl:AccentButton Size="Small" Icon="eraser" Accent="{DynamicResource AccentColor}" IsToggle="True" ToggleOnClick="False" IsChecked="{Binding IsErase, Mode=OneWay}" Command="{Binding EraseCommand}" ToolTip.Tip="Erase" />
+    <ctl:AccentButton Size="Small" Icon="square" Accent="{DynamicResource AccentColor}" IsToggle="True" ToggleOnClick="False" IsChecked="{Binding IsFill, Mode=OneWay}" Command="{Binding FillToolCommand}" ToolTip.Tip="Polygon fill" />
+    <ctl:AccentButton Size="Small" Icon="pipette" Accent="{DynamicResource AccentColor}" IsToggle="True" ToggleOnClick="False" IsChecked="{Binding IsPicker, Mode=OneWay}" Command="{Binding PickerCommand}" ToolTip.Tip="Material picker: color, roughness, metallic" />
+    <ctl:AccentButton Size="Small" Icon="pin" Accent="{DynamicResource AccentColor}" IsToggle="True" ToggleOnClick="False" IsChecked="{Binding IsObject, Mode=OneWay}" Command="{Binding ObjectToolCommand}" ToolTip.Tip="Shapes and decals: click to place, drag to move, Ctrl+wheel size, Shift+wheel turn" />
+    <ctl:AccentButton Size="Small" Icon="arrow-big-down-dash" Accent="{DynamicResource AccentColor}" IsToggle="True" ToggleOnClick="False" IsChecked="{Binding IsParticles, Mode=OneWay}" Command="{Binding ParticleToolCommand}" ToolTip.Tip="Particles: spray, rain, drips and sparks that run over the surface" />
+    <ctl:AccentButton Size="Small" Icon="copy" Accent="{DynamicResource AccentColor}" IsToggle="True" ToggleOnClick="False" IsChecked="{Binding IsClone, Mode=OneWay}" Command="{Binding CloneToolCommand}" ToolTip.Tip="Clone: Ctrl+click sets the source, then paint with what is there" />
+    <ctl:AccentButton Size="Small" Icon="pointer" Accent="{DynamicResource AccentColor}" IsToggle="True" ToggleOnClick="False" IsChecked="{Binding IsSmudge, Mode=OneWay}" Command="{Binding SmudgeToolCommand}" ToolTip.Tip="Smudge: pull the paint of the layer along" />
+  </StackPanel>
 </UserControl>

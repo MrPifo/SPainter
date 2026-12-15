@@ -1,4 +1,5 @@
 using System.IO.Hashing;
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -23,7 +24,9 @@ public sealed record PaintData(Guid Target, int Size, bool IsMask, byte[][] Text
 public static class ProjectFile
 {
     public const string Extension = ".spt";
-    public const int SchemaVersion = 1;
+    /// <summary>2: the paint of a target is one row (texture -1), packed with <see cref="PaintCodec"/>.</summary>
+    public const int SchemaVersion = 2;
+    const int Packed = -1;
 
     public static void Save(Project project, string path) => Save(project, path, []);
 
@@ -63,8 +66,11 @@ public static class ProjectFile
                 Exec(db, "INSERT INTO resources VALUES($p, $h, $n, $d)", ("$p", file), ("$h", Hash(data)), ("$n", Path.GetFileName(file)), ("$d", data));
             }
             foreach (var p in snapshot.Paint)
-                for (var i = 0; i < p.Textures.Length; i++)
-                    Exec(db, "INSERT INTO paint VALUES($t, $i, $s, $m, $d)", ("$t", p.Target.ToString()), ("$i", i), ("$s", p.Size), ("$m", p.IsMask ? 1 : 0), ("$d", Compress(p.Textures[i])));
+            {
+                void Row(int texture, byte[] data) => Exec(db, "INSERT INTO paint VALUES($t, $i, $s, $m, $d)", ("$t", p.Target.ToString()), ("$i", texture), ("$s", p.Size), ("$m", p.IsMask ? 1 : 0), ("$d", data));
+                if (PaintCodec.Pack(p.Size, p.Textures) is { } packed) Row(Packed, packed);
+                else for (var i = 0; i < p.Textures.Length; i++) Row(i, Compress(p.Textures[i]));
+            }
             foreach (var b in snapshot.Bakes)
             {
                 BakeCache.Write(b);
@@ -100,8 +106,9 @@ public static class ProjectFile
                 pc.CommandText = "SELECT target, texture, size, mask, data FROM paint ORDER BY target, texture";
                 using var pr = pc.ExecuteReader();
                 var rows = new List<(Guid T, int I, int S, bool M, byte[] D)>();
-                while (pr.Read()) rows.Add((Guid.Parse(pr.GetString(0)), pr.GetInt32(1), pr.GetInt32(2), pr.GetInt32(3) != 0, Decompress((byte[])pr["data"])));
-                paint.AddRange(rows.GroupBy(x => x.T).Select(g => new PaintData(g.Key, g.First().S, g.First().M, g.OrderBy(x => x.I).Select(x => x.D).ToArray())));
+                while (pr.Read()) rows.Add((Guid.Parse(pr.GetString(0)), pr.GetInt32(1), pr.GetInt32(2), pr.GetInt32(3) != 0, (byte[])pr["data"]));
+                paint.AddRange(rows.GroupBy(x => x.T).Select(g => new PaintData(g.Key, g.First().S, g.First().M,
+                    g.First().I == Packed ? PaintCodec.Unpack(g.First().S, g.First().D) : g.OrderBy(x => x.I).Select(x => Decompress(x.D)).ToArray())));
             }
         }
         SqliteConnection.ClearAllPools();
@@ -224,6 +231,7 @@ public static class DocumentJson
             ["name"] = p.Name,
             ["exportFolder"] = p.ExportFolder,
             ["exportTemplate"] = p.ExportTemplateId,
+            ["workflow"] = p.Workflow.ToString(),
             ["bake"] = new JsonObject
             {
                 ["highPoly"] = p.Bake.HighPolyPath, ["front"] = p.Bake.Front, ["rear"] = p.Bake.Rear, ["aoSamples"] = p.Bake.AoSamples, ["aoDistance"] = p.Bake.AoDistance,
@@ -243,7 +251,33 @@ public static class DocumentJson
         return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 
-    static JsonArray Layers(ILayerContainer c) => new([.. c.Layers.Select(l =>
+    /// <summary>A detached copy of a layer (with everything in it) or a mask effect, all with new ids. The map says which id became which.</summary>
+    public static (T Copy, IReadOnlyDictionary<Guid, Guid> Ids) Clone<T>(T node) where T : Node
+    {
+        var holder = GroupLayer.Create("clone");
+        JsonNode json = node is Layer layer ? LayerJson(layer) : Mask((MaskEffect)(Node)node);
+        var ids = new Dictionary<Guid, Guid>();
+        Walk(json, (o, key, id) => { if (key == "id") ids[id] = Guid.NewGuid(); });
+        Walk(json, (o, key, id) => { if (key is "id" or "source" or "linkOf" && ids.TryGetValue(id, out var to)) o[key] = to.ToString(); });
+        var warnings = new List<string>();
+        if (node is MaskEffect) return ((T)(Node)ReadMask(json, holder, holder.Name, warnings)!, ids);
+        ReadLayers(new JsonArray(json), holder, holder, warnings);
+        var copy = holder.Layers[0];
+        holder.Layers.Clear();
+        copy.Parent = null;
+        return ((T)(Node)copy, ids);
+    }
+    static void Walk(JsonNode? node, Action<JsonObject, string, Guid> visit)
+    {
+        if (node is JsonArray a) foreach (var x in a) Walk(x, visit);
+        if (node is not JsonObject o) return;
+        foreach (var (key, value) in o.ToList())
+            if (value is JsonValue v && v.TryGetValue<string>(out var text) && Guid.TryParse(text, out var id)) visit(o, key, id);
+            else Walk(value, visit);
+    }
+
+    static JsonArray Layers(ILayerContainer c) => new([.. c.Layers.Select(l => (JsonNode)LayerJson(l))]);
+    static JsonObject LayerJson(Layer l)
     {
         var o = new JsonObject
         {
@@ -253,16 +287,39 @@ public static class DocumentJson
         if (l is IParameterOwner owner) o["parameters"] = Params(owner.Parameters);
         if (l is GroupLayer g) o["layers"] = Layers(g);
         if (l is InstanceLayer inst) o["source"] = inst.SourceId.Value.ToString();
-        return (JsonNode)o;
-    })]);
+        if (l is ObjectLayer ol) o["objects"] = new JsonArray([.. ol.Objects.Select(x => (JsonNode)ObjectJson(x))]);
+        return o;
+    }
+
+    /// <summary>One surface object (project file and decal library).</summary>
+    public static JsonObject ObjectJson(SurfaceObject x) => new()
+    {
+        ["id"] = x.Id.Value.ToString(), ["name"] = x.Name, ["parameters"] = Params(x.Parameters),
+        ["position"] = Vec(x.Placement.Position), ["normal"] = Vec(x.Placement.Normal),
+        ["points"] = new JsonArray([.. x.Placement.Points.Select(p => (JsonNode)new JsonObject { ["p"] = Vec(p.Position), ["n"] = Vec(p.Normal) })]),
+    };
+
+    public static SurfaceObject ReadObject(JsonNode n, ICollection<string> warnings)
+    {
+        var o = new SurfaceObject { Name = (string?)n["name"] ?? "Object" };
+        if (Guid.TryParse((string?)n["id"], out var id)) o.Id = new EntityId(id);
+        ReadParams(n["parameters"]?.AsObject(), o.Parameters, $"Object '{o.Name}'", warnings);
+        o.Placement = new Placement(ReadVec(n["position"]), ReadVec(n["normal"]),
+            n["points"]?.AsArray().Select(p => new PathPoint(ReadVec(p!["p"]), ReadVec(p["n"]))).ToArray() ?? []);
+        return o;
+    }
+
+    static JsonArray Vec(Vector3 v) => new(v.X, v.Y, v.Z);
+    static Vector3 ReadVec(JsonNode? n) => n is JsonArray a ? new((float)a[0]!, (float)a[1]!, (float)a[2]!) : default;
 
     static JsonObject Mask(MaskEffect m)
     {
         var o = new JsonObject
         {
             ["id"] = m.Id.Value.ToString(), ["type"] = m.Type.TypeId, ["name"] = m.Name, ["visible"] = m.Visible, ["opacity"] = m.Opacity, ["blend"] = m.Blend.ToString(),
-            ["parameters"] = Params(m.Parameters),
+            ["parameters"] = m.LinkOf == null ? Params(m.Parameters) : [],
         };
+        if (m.LinkOf is { } link) o["linkOf"] = link.Value.ToString();
         if (m.Breakup != null) o["breakup"] = Mask(m.Breakup);
         return o;
     }
@@ -286,7 +343,8 @@ public static class DocumentJson
     public static Project Read(string json, ICollection<string>? warnings = null)
     {
         var root = JsonNode.Parse(json)!.AsObject();
-        var p = new Project { Name = (string?)root["name"] ?? "Untitled", ExportFolder = (string?)root["exportFolder"] ?? "", ExportTemplateId = (string?)root["exportTemplate"] ?? "unity-urp-lit" };
+        var p = new Project { Name = (string?)root["name"] ?? "Untitled", ExportFolder = (string?)root["exportFolder"] ?? "", ExportTemplateId = (string?)root["exportTemplate"] ?? "unity-urp-lit",
+            Workflow = Enum.TryParse<MaterialWorkflow>((string?)root["workflow"], out var workflow) ? workflow : MaterialWorkflow.Metallic };
         if (root["bake"] is JsonObject bk)
         {
             p.Bake.HighPolyPath = (string?)bk["highPoly"] ?? "";
@@ -321,6 +379,8 @@ public static class DocumentJson
                 FillLayer.TypeIdValue => FillLayer.Create((string)n["name"]!),
                 GroupLayer.TypeIdValue => GroupLayer.Create((string)n["name"]!),
                 PaintLayer.TypeIdValue => PaintLayer.Create((string)n["name"]!),
+                ObjectLayer.TypeIdValue => ObjectLayer.Create((string)n["name"]!),
+                AdjustLayer.TypeIdValue => AdjustLayer.Create((string)n["name"]!),
                 InstanceLayer.TypeIdValue => new InstanceLayer { Name = (string)n["name"]!, SourceId = new EntityId(Guid.Parse((string)n["source"]!)) },
                 _ => throw new InvalidDataException($"Unknown layer type '{type}'. The file may come from a newer SPainter."),
             };
@@ -333,6 +393,13 @@ public static class DocumentJson
             if (layer is IParameterOwner owner) ReadParams(n["parameters"]?.AsObject(), owner.Parameters, $"Layer '{layer.Name}'", warnings);
             foreach (var m in n["masks"]!.AsArray())
                 if (ReadMask(m!, layer, layer.Name, warnings) is { } mask) layer.Masks.Add(mask);
+            if (layer is ObjectLayer ol)
+                foreach (var x in n["objects"]?.AsArray() ?? [])
+                {
+                    var obj = ReadObject(x!, warnings);
+                    obj.Parent = ol;
+                    ol.Objects.Add(obj);
+                }
             if (layer is GroupLayer g) ReadLayers(n["layers"]!.AsArray(), g, g, warnings);
             container.Layers.Add(layer);
         }
@@ -351,6 +418,7 @@ public static class DocumentJson
         mask.Parent = parent;
         ReadParams(m["parameters"]?.AsObject(), mask.Parameters, $"Mask '{mask.Name}'", warnings);
         mask.Breakup = m["breakup"] is JsonObject b ? ReadMask(b, mask, layerName, warnings) : null;
+        if (Guid.TryParse((string?)m["linkOf"], out var original)) mask.LinkOf = new EntityId(original);
         return mask;
     }
 

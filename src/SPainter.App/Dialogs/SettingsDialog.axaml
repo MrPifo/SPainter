@@ -19,6 +19,11 @@
           <StackPanel x:Name="Rows" Margin="16,8,18,12" />
         </ScrollViewer>
       </TabItem>
+      <TabItem Header="Editing">
+        <StackPanel Margin="16,12,18,12" Spacing="8">
+          <ctl:ChoiceField x:Name="UndoBox" Label="Undo Steps" Tip="How far back Undo can go. Painted strokes need memory, so very long histories use more RAM." />
+        </StackPanel>
+      </TabItem>
       <TabItem Header="Textures">
         <StackPanel Margin="16,12,18,12" Spacing="8">
           <ctl:ChoiceField x:Name="PreviewBox" Label="Viewport" Tip="Largest map size while you work; the export uses the set resolution. Sets with paint layers stay full size. Bake again after raising it for full mesh map detail." />

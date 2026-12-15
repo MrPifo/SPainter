@@ -40,8 +40,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         TextureSets = new(session);
         Properties = new(session);
         History = new(session);
-        session.SelectionChanged += () => ShowBrush = false;
-        session.Bus.Changed += _ => Refresh();
+        ShowBrush = Services.ToolMemory.RestoreScene(session);
+        session.SelectionChanged += () => { ShowBrush = false; RememberScene(); };
+        session.Saved += RememberScene;
+        session.Bus.HistoryChanged += Refresh;
         session.Status += m => session.Post(() => Status = m);
         McpEnabled = Services.McpService.IsRunning;
         session.FileStateChanged += () => { OnPropertyChanged(nameof(WindowTitle)); OnPropertyChanged(nameof(ProjectName)); };
@@ -57,11 +59,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     // Not while a brush stroke is held: its undo step only exists after the release.
-    [RelayCommand(CanExecute = nameof(CanUndo))] void Undo() { if (Services.AppServices.Gpu?.Engine.IsStroking != true) _session.Bus.Undo(); }
+    [RelayCommand(CanExecute = nameof(CanUndo))] void Undo() { if (Services.AppServices.Gpu?.Engine.IsStroking == true) return; Services.ToolMemory.Flush(); _session.Bus.Undo(); }
     bool CanUndo() => _session.Bus.CanUndo;
-    [RelayCommand(CanExecute = nameof(CanRedo))] void Redo() { if (Services.AppServices.Gpu?.Engine.IsStroking != true) _session.Bus.Redo(); }
+    [RelayCommand(CanExecute = nameof(CanRedo))] void Redo() { if (Services.AppServices.Gpu?.Engine.IsStroking == true) return; Services.ToolMemory.Flush(); _session.Bus.Redo(); }
     bool CanRedo() => _session.Bus.CanRedo;
 
+    void RememberScene() => Services.ToolMemory.RememberScene(_session, ShowBrush);
+    partial void OnShowBrushChanged(bool value) => RememberScene();
     [RelayCommand] void ShowLayerTab() => ShowBrush = false;
     [RelayCommand] void ShowBrushTab() => ShowBrush = true;
     [RelayCommand] void TogglePerf() => PerfVisible = !PerfVisible;

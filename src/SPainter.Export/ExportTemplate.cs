@@ -1,3 +1,4 @@
+using SPainter.Core.Document;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SPainter.Engine;
@@ -28,6 +29,8 @@ public sealed record ExportMapSpec
 /// <summary>Export template: the single source of truth for export and the Unity link (plan section 8). Stored as JSON.</summary>
 public sealed record ExportTemplate
 {
+    /// <summary>Projects of this workflow are offered the template.</summary>
+    public MaterialWorkflow Workflow { get; init; }
     public required string Id { get; init; }
     public required string Name { get; init; }
     public string Description { get; init; } = "";
@@ -142,7 +145,24 @@ public static class ExportTemplates
         ],
     };
 
-    public static IReadOnlyList<ExportTemplate> BuiltIn { get; } = [UnityUrpLit, UnityHdrpLit, UnityBuiltInStandard, BasicPbr, UnrealOrm, Gltf];
+    static ExportSource[] SpecGloss => S(ExportSource.SpecularR, ExportSource.SpecularG, ExportSource.SpecularB, ExportSource.Smoothness);
+    /// <summary>A metallic template with its metallic map replaced by a specular color map.</summary>
+    static ExportTemplate Specular(ExportTemplate basis, string name, string description, ExportMapSpec specular, string? shader = null) => basis with
+    {
+        Id = basis.Id + "-specular", Name = name, Description = description, Workflow = MaterialWorkflow.Specular, UnityShader = shader ?? basis.UnityShader,
+        Maps = [.. basis.Maps.Select(m => m.Sources[0] == ExportSource.Metallic ? specular : m)],
+    };
+    public static readonly ExportTemplate UnityUrpLitSpecular = Specular(UnityUrpLit, "Unity URP Lit (Specular)",
+        "Unity URP Lit, specular workflow: specular color with smoothness in its alpha.",
+        new() { Name = "SpecularSmoothness", Srgb = true, Sources = SpecGloss, UnityProperty = "_SpecGlossMap", UnityKeyword = "_METALLICSPECGLOSSMAP" });
+    public static readonly ExportTemplate UnityStandardSpecular = Specular(UnityBuiltInStandard, "Unity Built-in Standard (Specular)",
+        "Unity Built-in, Standard (Specular setup): specular color with smoothness in its alpha.",
+        new() { Name = "Specular", Srgb = true, Sources = SpecGloss, UnityProperty = "_SpecGlossMap", UnityKeyword = "_SPECGLOSSMAP" }, "Standard (Specular setup)");
+    public static readonly ExportTemplate BasicPbrSpecular = Specular(BasicPbr, "Basic PBR (Specular)",
+        "Engine-neutral maps: diffuse, specular color, normal (OpenGL), roughness, AO, 16-bit displacement, optional emission.",
+        new() { Name = "Specular", Channels = 3, Srgb = true, Sources = S(ExportSource.SpecularR, ExportSource.SpecularG, ExportSource.SpecularB, ExportSource.One) });
+
+    public static IReadOnlyList<ExportTemplate> BuiltIn { get; } = [UnityUrpLit, UnityHdrpLit, UnityBuiltInStandard, BasicPbr, UnrealOrm, Gltf, UnityUrpLitSpecular, UnityStandardSpecular, BasicPbrSpecular];
 
     /// <summary>Built-ins plus every *.json in <paramref name="userFolder"/>. Broken files are skipped and reported.</summary>
     public static IReadOnlyList<ExportTemplate> Load(string? userFolder, Action<string>? warn = null)

@@ -15,8 +15,22 @@ public sealed partial class LayerItemViewModel(Layer layer, MaskEffect? mask, in
 {
     public Layer Layer { get; } = layer;
     public MaskEffect? Mask { get; } = mask;
-    public string Name => Mask?.Name ?? Layer.Name;
-    public string Icon => "/Assets/icons/" + (Mask != null ? "contrast" : Layer switch { GroupLayer => "folder", PaintLayer => "paintbrush", InstanceLayer => "link", _ => "paint-bucket" }) + ".svg";
+    public string Name => Mask != null ? MaskLinks.Source(Mask).Name : Layer.Name;
+    /// <summary>A linked mask or an instance layer: highlighted, the original stays as usual.</summary>
+    public bool IsLink => Mask != null ? Mask.LinkOf != null : Layer is InstanceLayer;
+    string? LinkTarget => Mask != null ? (MaskLinks.Source(Mask) is var s && s != Mask ? (s.Parent as Layer)?.Name : null)
+        : Layer is InstanceLayer i ? session.Project.Descendants().FirstOrDefault(n => n.Id == i.SourceId)?.Name : null;
+    /// <summary>A hidden layer or group above hides this row too; the own setting is kept.</summary>
+    bool HiddenAbove
+    {
+        get
+        {
+            for (var n = Mask != null ? (Node?)Layer : Layer.Parent; n is Layer l; n = l.Parent)
+                if (!l.Visible) return true;
+            return false;
+        }
+    }
+    public string Icon => "/Assets/icons/" + (Mask != null ? (IsLink ? "link" : "contrast") : Layer switch { GroupLayer => "folder", PaintLayer => "paintbrush", ObjectLayer => "layers", AdjustLayer => "activity", InstanceLayer => "link", _ => "paint-bucket" }) + ".svg";
     /// <summary>Only what differs from normal, so the list stays quiet.</summary>
     public string Detail
     {
@@ -24,6 +38,7 @@ public sealed partial class LayerItemViewModel(Layer layer, MaskEffect? mask, in
         {
             var opacity = Mask?.Opacity ?? Layer.Opacity;
             var text = opacity < 0.995f ? $"{opacity * 100:0}%" : "";
+            if (LinkTarget is { } from) return $"→ {from} {text}".TrimEnd();
             // The generator defines the mask, its blend mode has no effect.
             if (Mask != null) return Mask == Layer.Generator ? text : $"{Mask.Blend} {text}".TrimEnd();
             return Layer.IsAnchor ? $"anchor {text}".TrimEnd() : text;
@@ -39,8 +54,14 @@ public sealed partial class LayerItemViewModel(Layer layer, MaskEffect? mask, in
 
     public bool Visible
     {
-        get => Mask?.Visible ?? Layer.Visible;
-        set { if (value != Visible) session.Bus.Execute(Mask != null ? LayerCommands.SetMaskVisible(Mask, value) : LayerCommands.SetVisible(Layer, value)); }
+        get => (Mask?.Visible ?? Layer.Visible) && !HiddenAbove;
+        set
+        {
+            if (value == Visible) return;
+            if (!HiddenAbove) { session.Bus.Execute(Mask != null ? LayerCommands.SetMaskVisible(Mask, value) : LayerCommands.SetVisible(Layer, value)); return; }
+            session.ReportStatus("Show the layer or group above first.");
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => OnPropertyChanged(nameof(Visible)));
+        }
     }
 
     public void Refresh() { OnPropertyChanged(nameof(Name)); OnPropertyChanged(nameof(Visible)); OnPropertyChanged(nameof(Detail)); }
@@ -146,7 +167,7 @@ public sealed partial class LayersToolViewModel : ObservableObject
         var fill = FillLayer.Create("Ambient Occlusion");
         using var _ = _session.Bus.BeginGroup("Add Ambient Occlusion");
         _session.Bus.Execute(new AddLayerCommand(c, fill, i));
-        foreach (var (id, value) in new (string, object)[] { ("useColor", true), ("useRoughness", false), ("useMetallic", false), ("baseColor", new ColorRgba(0, 0, 0, 1)) })
+        foreach (var (id, value) in new (string, object)[] { ("useColor", true), ("useRoughness", false), ("useMetallic", false), ("useSpecular", false), ("baseColor", new ColorRgba(0, 0, 0, 1)) })
             _session.Bus.Execute(new SetParameterCommand(fill, id, value));
         _session.Bus.Execute(LayerCommands.SetBlend(fill, BlendMode.Multiply));
         _session.Bus.Execute(LayerCommands.SetOpacity(fill, 0.6f));
@@ -159,6 +180,21 @@ public sealed partial class LayersToolViewModel : ObservableObject
         var (c, i) = InsertPoint();
         _session.Bus.Execute(new AddLayerCommand(c, PaintLayer.Create($"Paint Layer {Count}"), i));
         Services.AppServices.Brush.Tool = SPainter.Application.Painting.PaintTool.Paint;
+    }
+
+    [RelayCommand]
+    void AddObjects()
+    {
+        var (c, i) = InsertPoint();
+        _session.Bus.Execute(new AddLayerCommand(c, ObjectLayer.Create($"Objects {Count}"), i));
+        Services.AppServices.Brush.Tool = SPainter.Application.Painting.PaintTool.Object;
+    }
+
+    [RelayCommand]
+    void AddAdjustment()
+    {
+        var (c, i) = InsertPoint();
+        _session.Bus.Execute(new AddLayerCommand(c, AdjustLayer.Create($"Adjustment {Count}"), i));
     }
 
     /// <summary>Instance of the selected fill or paint layer (same content, own mask).</summary>
@@ -218,6 +254,101 @@ public sealed partial class LayersToolViewModel : ObservableObject
         Services.AppServices.Brush.Tool = SPainter.Application.Painting.PaintTool.Paint;
     }
 
+    // ---------- Copy, paste, links ----------
+
+    /// <summary>The copied layer or mask: the one it came from (for links) and a detached snapshot (for pasting).</summary>
+    static (Project Project, Node Original, Node Snapshot)? _clip;
+    Node? SelectedNode => Selected?.Mask ?? (Node?)Selected?.Layer;
+    public bool CanPaste => _clip is { } c && c.Project == _session.Project && (c.Snapshot is Layer || Selected != null);
+    public bool CanPasteLink => CanPaste && _clip is { } c && _session.Project.Find(c.Original.Id) != null && (c.Original is MaskEffect || Instances.CanBeSource((Layer)c.Original));
+
+    /// <summary>A copy with new ids, painted pixels included.</summary>
+    static T Clone<T>(T node) where T : Node
+    {
+        var (copy, ids) = SPainter.IO.ProjectFiles.DocumentJson.Clone(node);
+        if (Services.AppServices.Gpu is { } gpu)
+            foreach (var (from, to) in ids) gpu.Engine.CopyPaint(new EntityId(from), new EntityId(to));
+        return copy;
+    }
+
+    public void Copy()
+    {
+        if (SelectedNode is not { } node) return;
+        _clip = (_session.Project, node, node is Layer l ? Clone(l) : Clone((MaskEffect)node));
+        _session.ReportStatus($"Copied {node.Name}.");
+    }
+
+    public void Cut()
+    {
+        Copy();
+        Remove();
+    }
+
+    public void Paste()
+    {
+        if (!CanPaste || _clip is not { } clip) return;
+        if (clip.Snapshot is MaskEffect mask) { AddMaskTo(Selected!.Layer, Clone(mask)); return; }
+        var layer = (Layer)clip.Snapshot;
+        var (c, i) = InsertPoint();
+        if (layer is InstanceLayer inst && _session.Project.Find(inst.SourceId) is Layer source && Instances.WouldRecurse(_session.Project, source, c)) { _session.ReportStatus("A group cannot contain an instance of itself."); return; }
+        _session.Bus.Execute(new AddLayerCommand(c, Clone(layer), i));
+    }
+
+    public void PasteLink()
+    {
+        if (!CanPasteLink || _clip is not { } clip) return;
+        if (clip.Original is MaskEffect mask) { LinkMask(mask, Selected!.Layer); return; }
+        var source = (Layer)clip.Original;
+        var (c, i) = InsertPoint();
+        if (Instances.WouldRecurse(_session.Project, source, c)) { _session.ReportStatus("A group cannot contain an instance of itself."); return; }
+        _session.Bus.Execute(new AddLayerCommand(c, InstanceLayer.Create(source), i));
+    }
+
+    /// <summary>The same kind of thing right above the selected one.</summary>
+    public void Duplicate()
+    {
+        if (Selected is not { } row) return;
+        if (row.Mask is { } mask)
+        {
+            var copy = Clone(mask);
+            _session.Bus.Execute(new AddMaskCommand(row.Layer, copy, row.Layer.Masks.IndexOf(mask) + 1));
+            _session.SelectMask(copy);
+            return;
+        }
+        if (row.Layer.Parent is not ILayerContainer c) return;
+        var clone = Clone(row.Layer);
+        using var _ = _session.Bus.BeginGroup($"Duplicate {row.Layer.Name}");
+        _session.Bus.Execute(new AddLayerCommand(c, clone, c.Layers.IndexOf(row.Layer) + 1));
+        _session.Bus.Execute(LayerCommands.Rename(clone, row.Layer.Name + " copy"));
+    }
+
+    /// <summary>An instance of the selected layer right above it.</summary>
+    public void CreateLink()
+    {
+        if (Selected is not { Mask: null } row || !Instances.CanBeSource(row.Layer) || row.Layer.Parent is not ILayerContainer c) return;
+        _session.Bus.Execute(new AddLayerCommand(c, InstanceLayer.Create(row.Layer), c.Layers.IndexOf(row.Layer) + 1));
+    }
+
+    /// <summary>Layers of this set the selected mask can be linked to.</summary>
+    public IReadOnlyList<Layer> LinkTargets => Selected?.Mask == null ? [] : Items.Where(i => i.Mask == null && i.Layer != Selected.Layer).Select(i => i.Layer).ToList();
+
+    public void LinkMask(MaskEffect original, Layer target)
+    {
+        var source = MaskLinks.Source(original);
+        if (source.Type.TypeId == "sp.mask.paint" && Project.SetOf(source) != Project.SetOf(target)) { _session.ReportStatus("A painted mask only links within its texture set (other UVs)."); return; }
+        if (source.Parent == target || target.Masks.Any(m => m.LinkOf == source.Id)) { _session.ReportStatus($"{target.Name} already has this mask."); return; }
+        AddMaskTo(target, MaskLinks.CreateLink(original));
+    }
+
+    void AddMaskTo(Layer layer, MaskEffect mask)
+    {
+        SetCollapsed(layer, false);
+        // A generator belongs below the effects when the layer has none yet.
+        _session.Bus.Execute(new AddMaskCommand(layer, mask, mask.Type.Kind == MaskKind.Generator && layer.Generator == null ? 0 : -1));
+        _session.SelectMask(mask);
+        SyncSelection();
+    }
+
     static bool Contains(Layer outer, Layer inner)
     {
         for (var n = (Node?)inner; n != null; n = n.Parent)
@@ -226,6 +357,27 @@ public sealed partial class LayersToolViewModel : ObservableObject
     }
 
     public bool CanDrop(Layer layer, LayerItemViewModel target) => !Contains(layer, target.Layer);
+
+    /// <summary>A mask dropped on a layer goes on top of its effects, dropped on an effect row right above or below it.</summary>
+    public void DropMask(MaskEffect mask, LayerItemViewModel target, DropPlace place)
+    {
+        if (mask.Parent is not Layer source || target.Mask == mask) return;
+        var into = target.Layer;
+        var to = -1;
+        if (target.Mask is { } other)
+        {
+            // The list shows the top effect first, the mask stack counts from the bottom.
+            to = into.Masks.IndexOf(other) + (place == DropPlace.Above ? 1 : 0);
+            if (into == source && source.Masks.IndexOf(mask) < to) to--;
+        }
+        // A generator belongs below the effects when the layer has none yet.
+        else if (mask.Type.Kind == MaskKind.Generator && into != source && into.Generator == null) to = 0;
+        if (into == source && (to < 0 ? source.Masks.Count - 1 : to) == source.Masks.IndexOf(mask)) return;
+        SetCollapsed(into, false);
+        _session.Bus.Execute(new MoveMaskCommand(mask, into, to));
+        _session.SelectMask(mask);
+        SyncSelection();
+    }
 
     /// <summary>Drag and drop: the list shows the top layer first, the stack counts from the bottom.</summary>
     public void Drop(Layer layer, LayerItemViewModel target, DropPlace place)
@@ -268,14 +420,24 @@ public sealed partial class PropertiesToolViewModel : ObservableObject
         session.SelectionChanged += Rebuild;
         session.Bus.Changed += set =>
         {
-            if (set.Changes.Any(c => c is NodeAdded or NodeRemoved or NodeMoved or MeshReplaced)) Rebuild();
+            // Another shape shows other rows.
+            if (_specular != IsSpecular || set.Changes.Any(c => c is NodeAdded or NodeRemoved or NodeMoved or MeshReplaced)) Rebuild();
+            // The shape list is still handling the click that got us here: replacing its row now would crash it.
+            else if (set.Changes.Any(c => c is ParameterChanged { ParameterId: "shape" })) Avalonia.Threading.Dispatcher.UIThread.Post(Rebuild);
             else foreach (var r in Rows) r.Sync();
         };
         Rebuild();
     }
 
+    bool _specular;
+    bool IsSpecular => _session.Project.Workflow == MaterialWorkflow.Specular;
+    /// <summary>The parameters the project's workflow has: metallic or specular, never both.</summary>
+    IEnumerable<ParameterDescriptor> Visible(IEnumerable<ParameterDescriptor> schema) => schema.Where(d => IsSpecular
+        ? d.Id is not ("metallic" or "useMetallic" or "metallicMap" or "specular")
+        : d.Id is not ("specular" or "useSpecular" or "specularColor" or "specularMap"));
     void Rebuild()
     {
+        _specular = IsSpecular;
         Rows.Clear();
         AddRows();
         Group();
@@ -300,13 +462,14 @@ public sealed partial class PropertiesToolViewModel : ObservableObject
         var s = _session;
         if (layer != null && s.ActiveMask is { } effect && layer.Masks.Contains(effect))
         {
-            Rows.Add(new SectionViewModel(effect.Name, HeaderKind.Title));
-            Rows.Add(new SectionViewModel($"Effect on {layer.Name}"));
+            var source = MaskLinks.Source(effect);
+            Rows.Add(new SectionViewModel(source.Name, HeaderKind.Title));
+            Rows.Add(new SectionViewModel(source == effect ? $"Effect on {layer.Name}" : $"Linked to {(source.Parent as Layer)?.Name}: changes affect both"));
             if (effect == layer.Generator) AddGeneratorRows(layer);
             else
             {
                 AddEffectRows(effect);
-                AddSharedRows(effect);
+                AddSharedRows(source);
             }
             return;
         }
@@ -325,12 +488,12 @@ public sealed partial class PropertiesToolViewModel : ObservableObject
         if (layer is PaintLayer paintLayer)
         {
             Rows.Add(ChoiceViewModel.ForEnum(s, "Blend", "How the layer combines with the layers below.", () => paintLayer.Blend, b => LayerCommands.SetBlend(paintLayer, b)));
-            Rows.Add(new ToggleGroupViewModel("Channels", paintLayer.Parameters.Schema.Parameters.Select(d => ToggleViewModel.ForParameter(s, paintLayer, d)).ToList()));
+            Rows.Add(new ToggleGroupViewModel("Channels", Visible(paintLayer.Parameters.Schema.Parameters).Select(d => ToggleViewModel.ForParameter(s, paintLayer, d)).ToList()));
         }
         if (layer is FillLayer fill)
         {
             Rows.Add(ChoiceViewModel.ForEnum(s, "Blend", "How the layer combines with the layers below.", () => fill.Blend, b => LayerCommands.SetBlend(fill, b)));
-            var schema = fill.Parameters.Schema.Parameters;
+            var schema = Visible(fill.Parameters.Schema.Parameters).ToList();
             Rows.Add(new ToggleGroupViewModel("Channels", schema.Where(d => d.Type == ParameterType.Bool && d.Id.StartsWith("use")).Select(d => ToggleViewModel.ForParameter(s, fill, d)).ToList()));
             string[] imageSettings = ["projection", "tiling", "triplanarBlend", "normalStrength", "normalFlipY"];
             Rows.Add(new SectionViewModel("Material"));
@@ -338,11 +501,68 @@ public sealed partial class PropertiesToolViewModel : ObservableObject
             Rows.Add(new SectionViewModel("Images"));
             foreach (var d in schema.Where(d => d.Type == ParameterType.Texture || imageSettings.Contains(d.Id))) Rows.Add(RowFor(fill, d));
         }
+        if (layer is ObjectLayer objects) AddObjectRows(objects);
+        if (layer is GroupLayer group) AddQuickRows(group);
+        if (layer is AdjustLayer adjust)
+        {
+            var schema = adjust.Parameters.Schema.Parameters;
+            Rows.Add(new ToggleGroupViewModel("Channels", schema.Where(d => d.Type == ParameterType.Bool).Select(d => ToggleViewModel.ForParameter(s, adjust, d)).ToList()));
+            Rows.Add(new SectionViewModel("Filter"));
+            foreach (var d in schema.Where(d => d.Type != ParameterType.Bool)) Rows.Add(RowFor(adjust, d));
+        }
         Rows.Add(new SectionViewModel("Mask"));
         AddGeneratorRows(layer);
         Rows.Add(new SectionViewModel("Effects"));
         foreach (var m in Enumerable.Reverse(layer.Masks).Where(m => m != layer.Generator)) AddEffectRows(m);
         Rows.Add(new AddEffectViewModel(s, layer));
+    }
+
+    /// <summary>A group (smart material) shows the few values one usually changes, per fill layer inside.</summary>
+    void AddQuickRows(GroupLayer group)
+    {
+        foreach (var fill in Enumerable.Reverse(group.Layers).OfType<FillLayer>())
+        {
+            Rows.Add(new SectionViewModel(fill.Name));
+            Rows.Add(new NumberViewModel(_session, "Opacity", "How much of this layer shows.", 0, 1, () => fill.Opacity, v => LayerCommands.SetOpacity(fill, (float)v)));
+            foreach (var d in Visible(fill.Parameters.Schema.Parameters).Where(d => d.Id is "baseColor" or "specularColor" or "roughness")) Rows.Add(RowFor(fill, d));
+        }
+    }
+
+    void AddObjectRows(ObjectLayer layer)
+    {
+        var s = _session;
+        Rows.Add(ChoiceViewModel.ForEnum(s, "Blend", "How the layer combines with the layers below.", () => layer.Blend, b => LayerCommands.SetBlend(layer, b)));
+        if (layer.Objects.Count == 0) return;
+        Rows.Add(new ActionViewModel("Apply to Paint Layer", "Turns the object into paint, so you can paint over it and use paint effects. Undo brings it back.", () => ObjectActions.Apply(s, layer)));
+        // Layers of older projects and scripts can hold several.
+        if (layer.Objects.Count > 1) Rows.Add(new ActionViewModel("Split into Layers", "Gives every object of this layer a layer of its own.", () => ObjectActions.Split(s, layer)));
+        var obj = s.ActiveObject is { } active && active.Parent == layer ? active : layer.Objects[^1];
+        Rows.Add(new TextRowViewModel("Name", () => obj.Name, v => ObjectActions.Rename(s, obj, v)));
+        Rows.Add(new TextRowViewModel("Decal Set", () => ObjectActions.DecalSet, v => ObjectActions.DecalSet = v));
+        Rows.Add(new ActionViewModel("Save as Decal", "Keeps this object in a decal set, ready to place again in any project.", () => ObjectActions.SaveDecal(s, obj)));
+        Rows.Add(new ActionViewModel("Duplicate", "A copy of the selected object, a little to the side.", () => ObjectActions.Duplicate(s, obj)));
+        var schema = obj.Parameters.Schema.Parameters.Where(d => d.Id == "specularMap" || Visible([d]).Any()).ToList();
+        string[] form = ["shape", "size", "stretch", "rotation", "sides", "round", "inner", "width", "spacing", "fill", "outline", "outlineColor", "mirror", "depth"];
+        Rows.Add(new SectionViewModel("Shape"));
+        var shape = obj.Parameters.Get<string>("shape");
+        // Only the settings this shape reacts to.
+        bool Fits(string id) => id switch
+        {
+            "sides" => shape is SurfaceObject.Polygon or SurfaceObject.Star,
+            "round" => shape is SurfaceObject.Rectangle or SurfaceObject.Polygon,
+            "inner" => shape is SurfaceObject.Star or SurfaceObject.Ring,
+            "width" => shape is SurfaceObject.Line or SurfaceObject.Arrow or SurfaceObject.Path,
+            "spacing" => shape == SurfaceObject.Path,
+            "fill" => shape != SurfaceObject.Path,
+            "stretch" or "rotation" => shape != SurfaceObject.Path,
+            _ => true,
+        };
+        foreach (var id in form.Where(Fits)) Rows.Add(RowFor(obj, schema.First(d => d.Id == id)));
+        Rows.Add(new SectionViewModel("Material"));
+        foreach (var d in schema.Where(d => !form.Contains(d.Id) && !d.Id.StartsWith("use") && d.Type != ParameterType.Texture)) Rows.Add(RowFor(obj, d));
+        Rows.Add(new ToggleGroupViewModel("Channels", schema.Where(d => d.Id.StartsWith("use")).Select(d => ToggleViewModel.ForParameter(s, obj, d)).ToList()));
+        Rows.Add(new SectionViewModel("Images", collapsed: true));
+        foreach (var d in schema.Where(d => d.Type == ParameterType.Texture)) Rows.Add(RowFor(obj, d));
     }
 
     /// <summary>The mask field and the generator's settings; no blend mode, the generator defines the mask.</summary>
@@ -352,8 +572,8 @@ public sealed partial class PropertiesToolViewModel : ObservableObject
         if (layer.Generator is not { } m) return;
         Rows.Add(new ToggleViewModel(_session, "Enabled", "Turns the generator on or off.", () => m.Visible, v => LayerCommands.SetMaskVisible(m, v)));
         AddOpacityRow(m);
-        AddOwnRows(m);
-        AddSharedRows(m);
+        AddOwnRows(MaskLinks.Source(m));
+        AddSharedRows(MaskLinks.Source(m));
     }
 
     void AddEffectRows(MaskEffect m)
@@ -361,7 +581,7 @@ public sealed partial class PropertiesToolViewModel : ObservableObject
         Rows.Add(new MaskHeaderViewModel(_session, m));
         Rows.Add(ChoiceViewModel.ForEnum(_session, "Blend", "How this effect combines with the effects below.", () => m.Blend, b => LayerCommands.SetMaskBlend(m, b)));
         AddOpacityRow(m);
-        AddOwnRows(m);
+        AddOwnRows(MaskLinks.Source(m));
     }
 
     void AddOpacityRow(MaskEffect m) =>
@@ -389,7 +609,11 @@ public sealed partial class PropertiesToolViewModel : ObservableObject
         foreach (var d in b.Parameters.Schema.Parameters.Where(d => MaskTypes.SharedIds.Contains(d.Id) && d.Id is not (MaskTypes.Breakup or MaskTypes.Mapping))) Rows.Add(RowFor(b, d));
     }
 
-    PropertyRowViewModel RowFor(IParameterOwner owner, ParameterDescriptor d) => d.Type switch
+    /// <summary>Specular projects work in smoothness; the document keeps roughness.</summary>
+    NumberViewModel Smoothness(IParameterOwner owner, ParameterDescriptor d) => new(_session, "Smoothness", "Microsurface smoothness. 1 = mirror, 0 = matte.", 0, 1,
+        () => 1 - owner.Parameters.GetFloat(d.Id), v => new SetParameterCommand(owner, d.Id, (float)(1 - v)));
+    PropertyRowViewModel RowFor(IParameterOwner owner, ParameterDescriptor d) => d.Id == "roughness" && IsSpecular ? Smoothness(owner, d)
+        : d.Id == "baseColor" && IsSpecular ? new ColorViewModel(_session, owner, d with { DisplayName = "Albedo" }) : d.Type switch
     {
         ParameterType.Color => new ColorViewModel(_session, owner, d),
         ParameterType.Bool => ToggleViewModel.ForParameter(_session, owner, d),
@@ -399,11 +623,16 @@ public sealed partial class PropertiesToolViewModel : ObservableObject
     };
 }
 
-public sealed partial class TextureSetItemViewModel(TextureSet set) : ObservableObject
+public sealed partial class TextureSetItemViewModel(TextureSet set, EditorSession session) : ObservableObject
 {
     public TextureSet Set { get; } = set;
     public string Name => Set.Name;
-    public string Detail => $"{Set.Resolution}";
+    public string? Resolution
+    {
+        get => Set.Resolution.ToString();
+        set { if (value != null && int.Parse(value) != Set.Resolution) session.Bus.Execute(LayerCommands.SetResolution(Set, int.Parse(value))); }
+    }
+    public void Refresh() { OnPropertyChanged(nameof(Name)); OnPropertyChanged(nameof(Resolution)); }
 }
 
 public sealed partial class PartItemViewModel(MeshPartNode part, EditorSession session) : ObservableObject
@@ -427,16 +656,24 @@ public sealed partial class TextureSetsToolViewModel : ObservableObject
     public ObservableCollection<TextureSetItemViewModel> Sets { get; } = [];
     public ObservableCollection<PartItemViewModel> Parts { get; } = [];
     [ObservableProperty] public partial TextureSetItemViewModel? Selected { get; set; }
-    [ObservableProperty] public partial string? Resolution { get; set; }
     [ObservableProperty] public partial string MeshName { get; set; } = "";
+    [ObservableProperty] public partial bool Single { get; set; }
+    public static IReadOnlyList<string> WorkflowNames { get; } = Enum.GetNames<MaterialWorkflow>();
+    [ObservableProperty] public partial string? Workflow { get; set; }
 
     public TextureSetsToolViewModel(EditorSession session)
     {
         _session = session;
         session.Bus.Changed += set =>
         {
-            if (set.Changes.Any(c => c is MeshReplaced || c.Node is TextureSet)) Rebuild();
-            else foreach (var p in Parts) p.Refresh();
+            // Rows are only rebuilt when the sets change; a new size keeps them (the size box is inside the row).
+            if (set.Changes.Any(c => c is MeshReplaced) || !Sets.Select(i => i.Set).SequenceEqual(_session.Project.ActiveSets)) Rebuild();
+            else
+            {
+                foreach (var i in Sets) i.Refresh();
+                foreach (var p in Parts) p.Refresh();
+            }
+            SyncSelection(); // the workflow may have changed
         };
         session.SelectionChanged += SyncSelection;
         Rebuild();
@@ -446,9 +683,10 @@ public sealed partial class TextureSetsToolViewModel : ObservableObject
     {
         _syncing = true;
         Sets.Clear();
-        foreach (var s in _session.Project.ActiveSets) Sets.Add(new TextureSetItemViewModel(s));
+        foreach (var s in _session.Project.ActiveSets) Sets.Add(new TextureSetItemViewModel(s, _session));
         Parts.Clear();
         foreach (var p in _session.Project.Mesh.Parts) Parts.Add(new PartItemViewModel(p, _session));
+        Single = Sets.Count == 1;
         var mesh = _session.Project.Mesh;
         MeshName = mesh.IsDefaultMesh ? "Default preview mesh" : Path.GetFileName(mesh.SourcePath);
         _syncing = false;
@@ -459,17 +697,16 @@ public sealed partial class TextureSetsToolViewModel : ObservableObject
     {
         _syncing = true;
         Selected = Sets.FirstOrDefault(i => i.Set == _session.ActiveTextureSet);
-        Resolution = _session.ActiveTextureSet.Resolution.ToString();
+        Workflow = _session.Project.Workflow.ToString();
         _syncing = false;
     }
 
+    partial void OnWorkflowChanged(string? value)
+    {
+        if (!_syncing && Enum.TryParse<MaterialWorkflow>(value, out var workflow)) WorkflowCommands.Switch(_session.Bus, workflow);
+    }
     partial void OnSelectedChanged(TextureSetItemViewModel? value) { if (!_syncing && value != null) _session.SelectTextureSet(value.Set); }
 
-    partial void OnResolutionChanged(string? value)
-    {
-        if (_syncing || value == null || int.Parse(value) == _session.ActiveTextureSet.Resolution) return;
-        _session.Bus.Execute(LayerCommands.SetResolution(_session.ActiveTextureSet, int.Parse(value)));
-    }
 }
 
 public sealed partial class HistoryToolViewModel : ObservableObject
@@ -480,7 +717,7 @@ public sealed partial class HistoryToolViewModel : ObservableObject
     public HistoryToolViewModel(EditorSession session)
     {
         _session = session;
-        session.Bus.Changed += _ => Refresh();
+        session.Bus.HistoryChanged += Refresh;
         Refresh();
     }
 

@@ -66,6 +66,13 @@ public class AccentButton : Button
     private bool _confirming;
     private DispatcherTimer? _confirmTimer;
 
+    private bool _isOn;
+    /// <summary>A switched-on toggle gets a line at the bottom: a shape, so it reads without telling colors apart.</summary>
+    public static readonly DirectProperty<AccentButton, bool> IsOnProperty = AvaloniaProperty.RegisterDirect<AccentButton, bool>(nameof(IsOn), b => b._isOn);
+    public bool IsOn => _isOn;
+    private IBrush _markBrush = Brushes.Transparent;
+    public static readonly DirectProperty<AccentButton, IBrush> MarkBrushProperty = AvaloniaProperty.RegisterDirect<AccentButton, IBrush>(nameof(MarkBrush), b => b._markBrush);
+    public IBrush MarkBrush => _markBrush;
     public static readonly DirectProperty<AccentButton, IBrush> FillBrushProperty = AvaloniaProperty.RegisterDirect<AccentButton, IBrush>(nameof(FillBrush), b => b._fillBrush);
     public static readonly DirectProperty<AccentButton, IBrush> EdgeBrushProperty = AvaloniaProperty.RegisterDirect<AccentButton, IBrush>(nameof(EdgeBrush), b => b._edgeBrush);
     public static readonly DirectProperty<AccentButton, IBrush> HoverFillBrushProperty = AvaloniaProperty.RegisterDirect<AccentButton, IBrush>(nameof(HoverFillBrush), b => b._hoverFillBrush);
@@ -220,6 +227,8 @@ public class AccentButton : Button
         if (IconTint is { } tint) iconColor = tint;
         if (_confirming && enabled) iconColor = Token("ButtonConfirm");
 
+        SetAndRaise(IsOnProperty, ref _isOn, IsToggle && IsChecked);
+        SetAndRaise(MarkBrushProperty, ref _markBrush, filled ? content : new SolidColorBrush(Token("ButtonMark")));
         SetAndRaise(FillBrushProperty, ref _fillBrush, fill);
         SetAndRaise(EdgeBrushProperty, ref _edgeBrush, edge);
         SetAndRaise(HoverFillBrushProperty, ref _hoverFillBrush, hoverFill);

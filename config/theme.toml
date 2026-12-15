@@ -2,16 +2,16 @@
 # In XAML heißt jede Farbe <Name>Brush und <Name>Color.
 
 [accent]
-Accent       = "#37604F"           # Standard-Akzent: Tannengrün
-AccentDark   = "#2C4D3F"           # gedrückt
-AccentBright = "#44745F"           # Maus darüber
-AccentLight  = "#9CC7B2"           # heller Text auf dunkel
-AccentTint   = "#1C2B24"           # ausgewählte Zeile
-AccentTint2  = "#1E2E27"           # zweite Tönung
-AccentLine   = "#55806D"           # Linien
-AccentA1A    = "#1A37604F"         # Akzent 10 %
-AccentA38    = "#3837604F"         # Akzent 22 %
-AccentA66    = "#6637604F"         # Akzent 40 %, Textauswahl
+Accent       = "#007B7E"           # Standard-Akzent: Petrol wie das App-Logo
+AccentDark   = "#006568"           # gedrückt
+AccentBright = "#009295"           # Maus darüber
+AccentLight  = "#8FD6D8"           # heller Text auf dunkel
+AccentTint   = "#14282A"           # ausgewählte Zeile
+AccentTint2  = "#162C2E"           # zweite Tönung
+AccentLine   = "#2A8C8F"           # Linien
+AccentA1A    = "#1A009295"         # Akzent 10 %
+AccentA38    = "#38009295"         # Akzent 22 %
+AccentA66    = "#66009295"         # Akzent 40 %, Textauswahl
 
 [surface]
 SurfaceWindow        = "#131416"   # Fenster
@@ -75,6 +75,7 @@ DangerBorderHover    = "#B0504A"
 DangerTextHover      = "#FFB0A8"
 
 [button]
+ButtonMark           = "#3CC9CC"   # Strich unter eingeschalteten Schaltern
 ButtonNeutral        = "#D0D0D6"   # Button ohne Akzent: Grundton
 ButtonTextDark       = "#444444"   # Text auf hellem Button
 ButtonTextDarker     = "#2A2A2A"   # Text, wenn Dunkel nicht reicht

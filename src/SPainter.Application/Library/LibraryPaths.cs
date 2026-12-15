@@ -28,6 +28,7 @@ public static class LibraryPaths
     public static string Brushes => Path.Combine(Root, "Brushes");
     public static string Alphas => Path.Combine(Root, "Alphas");
     public static string Textures => Path.Combine(Root, "Textures");
+    public static string Decals => Path.Combine(Root, "Decals");
 
     public static void EnsureCreated()
     {

@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SPainter.Core.Commands;
@@ -34,10 +35,11 @@ public static class StackSpec
             foreach (var (key, value) in Own(l)) copy[key] = value?.DeepClone();
             return copy;
         }
-        var o = new JsonObject { ["type"] = l switch { GroupLayer => "group", PaintLayer => "paint", InstanceLayer => "instance", _ => "fill" } };
+        var o = new JsonObject { ["type"] = l switch { GroupLayer => "group", PaintLayer => "paint", ObjectLayer => "object", AdjustLayer => "adjust", InstanceLayer => "instance", _ => "fill" } };
         foreach (var (key, value) in Own(l)) o[key] = value?.DeepClone();
         if (l is InstanceLayer inst) o["source"] = inst.SourceId.Short;
         if (l is IParameterOwner owner) o["parameters"] = Params(owner.Parameters);
+        if (l is ObjectLayer ol) o["objects"] = new JsonArray([.. ol.Objects.Select(x => (JsonNode)ObjectSpec(x))]);
         if (l is GroupLayer g) o["layers"] = new JsonArray([.. g.Layers.Select(c => (JsonNode?)FromLayer(c, copyInstances)).OfType<JsonNode>()]);
         return o;
     }
@@ -53,11 +55,12 @@ public static class StackSpec
     }
 
     /// <summary>One mask effect. Generators always carry "breakup" (null = none), so the default breakup of a new effect does not come back.</summary>
-    static JsonObject MaskJson(MaskEffect m)
+    static JsonObject MaskJson(MaskEffect own)
     {
+        var m = MaskLinks.Source(own); // a saved material holds the values, not the link
         var o = new JsonObject
         {
-            ["type"] = m.Type.TypeId, ["name"] = m.Name, ["visible"] = m.Visible, ["opacity"] = m.Opacity, ["blend"] = m.Blend.ToString(), ["parameters"] = Params(m.Parameters, MaskTypes.SharedIds),
+            ["type"] = m.Type.TypeId, ["name"] = own.Name, ["visible"] = own.Visible, ["opacity"] = own.Opacity, ["blend"] = own.Blend.ToString(), ["parameters"] = Params(m.Parameters, MaskTypes.SharedIds),
         };
         if (m.Type.HasSharedBlock && m.Parent is not MaskEffect) o["breakup"] = m.Breakup == null ? null : MaskJson(m.Breakup);
         return o;
@@ -86,19 +89,23 @@ public static class StackSpec
     public static Layer AddLayer(CommandBus bus, ILayerContainer container, JsonObject spec, CommandOrigin origin, int index = -1)
     {
         var type = ((string?)spec["type"] ?? "fill").ToLowerInvariant();
-        var name = (string?)spec["name"] ?? (type.Contains("group") ? "Group" : type.Contains("paint") ? "Paint Layer" : "Fill Layer");
+        var name = (string?)spec["name"] ?? (type.Contains("group") ? "Group" : type.Contains("paint") ? "Paint Layer" : type.Contains("object") ? "Objects" : type.Contains("adjust") ? "Adjustment" : "Fill Layer");
         Layer layer = type switch
         {
             "fill" or FillLayer.TypeIdValue => FillLayer.Create(name),
             "group" or GroupLayer.TypeIdValue => GroupLayer.Create(name),
             "paint" or PaintLayer.TypeIdValue => PaintLayer.Create(name),
+            "object" or ObjectLayer.TypeIdValue => ObjectLayer.Create(name),
+            "adjust" or AdjustLayer.TypeIdValue => AdjustLayer.Create(name),
             "instance" or InstanceLayer.TypeIdValue => throw new ParameterException("Instances are made with layer_instance (they need a source layer in the project)."),
-            _ => throw new ParameterException($"Unknown layer type '{type}'. Use 'fill', 'paint' or 'group'."),
+            _ => throw new ParameterException($"Unknown layer type '{type}'. Use 'fill', 'paint', 'object', 'adjust' or 'group'."),
         };
         bus.Execute(new AddLayerCommand(container, layer, index), origin);
         ApplyLayer(bus, layer, spec, origin);
         if (spec["masks"] is JsonArray masks)
             foreach (var m in masks.OfType<JsonObject>()) AddMask(bus, layer, m, origin);
+        if (layer is ObjectLayer ol && spec["objects"] is JsonArray objects)
+            foreach (var o in objects.OfType<JsonObject>()) AddObject(bus, ol, o, origin);
         if (layer is GroupLayer g && spec["layers"] is JsonArray children)
             foreach (var c in children.OfType<JsonObject>()) AddLayer(bus, g, c, origin);
         return layer;
@@ -116,8 +123,45 @@ public static class StackSpec
         {
             if (layer is not IParameterOwner owner) throw new ParameterException($"Layer '{layer.Name}' is a group and has no parameters.");
             SetParameters(bus, owner, p, origin);
+            // Metals from the library or a script arrive in metallic terms.
+            if (bus.Project.Workflow == MaterialWorkflow.Specular && p["metallic"] is JsonValue metal && Num(metal) > 0 && !p.ContainsKey("specularColor"))
+                WorkflowCommands.Convert(bus, owner, MaterialWorkflow.Specular, origin);
+            // A layer that leaves metalness alone leaves the specular color alone too.
+            if (bus.Project.Workflow == MaterialWorkflow.Specular && p["useMetallic"] is JsonValue um && !(bool)um && !p.ContainsKey("useSpecular") && owner.Parameters.Schema.Parameters.Any(d => d.Id == "useSpecular"))
+                bus.Execute(new SetParameterCommand(owner, "useSpecular", false), origin);
         }
     }
+
+    // ---------- Surface objects ----------
+
+    /// <summary>{ "name", "parameters": { "shape": "Circle", ... }, "position": [x,y,z], "normal": [x,y,z], "points": [{ "p", "n" }] }</summary>
+    public static JsonObject ObjectSpec(SurfaceObject x) => new()
+    {
+        ["name"] = x.Name, ["parameters"] = Params(x.Parameters, SurfaceObject.Schema.Parameters.Select(d => d.Id).Where(id => id != "shape").ToHashSet()),
+        ["position"] = Vec(x.Placement.Position), ["normal"] = Vec(x.Placement.Normal),
+        ["points"] = new JsonArray([.. x.Placement.Points.Select(p => (JsonNode)new JsonObject { ["p"] = Vec(p.Position), ["n"] = Vec(p.Normal) })]),
+    };
+    public static SurfaceObject AddObject(CommandBus bus, ObjectLayer layer, JsonObject spec, CommandOrigin origin, Placement? placement = null)
+    {
+        var values = spec["parameters"] as JsonObject;
+        var shape = (string?)values?["shape"] ?? SurfaceObject.Circle;
+        if (!SurfaceObject.Shapes.Contains(shape)) throw new ParameterException($"Unknown shape '{shape}'. Use one of: {string.Join(", ", SurfaceObject.Shapes)}.");
+        placement ??= new Placement(ReadVec(spec["position"], Vector3.Zero), ReadVec(spec["normal"], Vector3.UnitY),
+            spec["points"] is JsonArray points ? [.. points.Select(p => new PathPoint(ReadVec(p!["p"], default), ReadVec(p["n"], Vector3.UnitY)))] : []);
+        var obj = SurfaceObject.Create(shape, placement, (string?)spec["name"]);
+        bus.Execute(new AddObjectCommand(layer, obj), origin);
+        if (values != null) SetParameters(bus, obj, values, origin);
+        return obj;
+    }
+    /// <summary>Sets the values of an object that is not in the document yet (no undo step needed).</summary>
+    public static void Initialize(SurfaceObject obj, JsonObject values)
+    {
+        var project = Project.CreateDefault();
+        var bus = new CommandBus(project);
+        SetParameters(bus, obj, values, CommandOrigin.System);
+    }
+    static JsonArray Vec(Vector3 v) => new(Math.Round(v.X, 5), Math.Round(v.Y, 5), Math.Round(v.Z, 5));
+    static Vector3 ReadVec(JsonNode? n, Vector3 fallback) => n is JsonArray { Count: 3 } a ? new(Num(a[0]!), Num(a[1]!), Num(a[2]!)) : fallback;
 
     public static MaskEffect AddMask(CommandBus bus, Layer layer, JsonObject spec, CommandOrigin origin)
     {
@@ -133,7 +177,7 @@ public static class StackSpec
         if (spec["visible"] is JsonValue v) bus.Execute(LayerCommands.SetMaskVisible(mask, (bool)v), origin);
         if (spec["opacity"] is JsonValue o) bus.Execute(LayerCommands.SetMaskOpacity(mask, Num(o)), origin);
         if (spec["blend"] is JsonValue b) bus.Execute(LayerCommands.SetMaskBlend(mask, ParseEnum<MaskBlend>((string)b!, "mask blend")), origin);
-        if (spec["parameters"] is JsonObject p) SetParameters(bus, mask, p, origin);
+        if (spec["parameters"] is JsonObject p) SetParameters(bus, MaskLinks.Source(mask), p, origin);
         if (spec.ContainsKey("breakup")) ApplyBreakup(bus, mask, spec["breakup"], origin);
     }
 

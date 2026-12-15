@@ -25,6 +25,13 @@ public static class BuiltInSmartMaterials
           {"name":"Rust Variation","type":"fill","parameters":{"baseColor":"#A85A24","useRoughness":false,"useMetallic":false,"useSpecular":false,"useHeight":false},"opacity":0.6,
            "masks":[{"type":"sp.mask.cells","parameters":{"scale":14,"contrast":0.5}}]} ]
         """),
+        new("Brushed Aluminium", "Bright metal with fine brush lines and smudges.", """
+        [ {"name":"Aluminium","type":"fill","parameters":{"baseColor":"#C9CCD1","metallic":1,"roughness":0.34}},
+          {"name":"Brush Lines","type":"fill","parameters":{"roughness":0.5,"useColor":false,"useMetallic":false,"useSpecular":false,"height":0.04},"opacity":0.7,
+           "masks":[{"type":"sp.mask.scratches","parameters":{"scale":30,"contrast":0.4}}]},
+          {"name":"Smudges","type":"fill","parameters":{"roughness":0.55,"useColor":false,"useMetallic":false,"useSpecular":false,"useHeight":false},"opacity":0.4,
+           "masks":[{"type":"sp.mask.noise","parameters":{"scale":7,"contrast":0.4}}]} ]
+        """),
         new("Gold", "Polished gold with slight roughness variation.", """
         [ {"name":"Gold","type":"fill","parameters":{"baseColor":"#E8B45A","metallic":1,"roughness":0.18}},
           {"name":"Smudges","type":"fill","parameters":{"roughness":0.4,"useColor":false,"useMetallic":false,"useSpecular":false,"useHeight":false},"opacity":0.5,

@@ -7,12 +7,13 @@
 static const uint NoTexture = 0xFFFFFFFF;
 
 // ---------- Clear ----------
-struct ClearConstants { uint Color; uint Material; uint Height; uint Emission; uint Size; uint NormalDetail; uint Pad1; uint Pad2; };
+struct ClearConstants { uint Color; uint Material; uint Height; uint Emission; uint Size; uint NormalDetail; uint Specular; uint Pad2; };
 ConstantBuffer<ClearConstants> CL : register(b0);
 
 [RootSignature(SP_RS)] [numthreads(8, 8, 1)]
 void CSClear(uint3 id : SV_DispatchThreadID)
 {
+    id.xy += RegionOrigin;
     if (id.x >= CL.Size || id.y >= CL.Size) return;
     RWTexture2D<float4> c = ResourceDescriptorHeap[CL.Color];
     RWTexture2D<float4> m = ResourceDescriptorHeap[CL.Material];
@@ -24,6 +25,7 @@ void CSClear(uint3 id : SV_DispatchThreadID)
     e[id.xy] = 0;
     RWTexture2D<float4> nd = ResourceDescriptorHeap[CL.NormalDetail];
     nd[id.xy] = float4(0, 0, 1, 0);
+    if (CL.Specular != NoTexture) { RWTexture2D<float4> s = ResourceDescriptorHeap[CL.Specular]; s[id.xy] = float4(0.04, 0.04, 0.04, 1); }
 }
 
 // ---------- Image sampling for fills and image masks (UV or triplanar, mip from texel density) ----------
@@ -91,7 +93,13 @@ float Generate(uint op, float3 P, float3 N, float2 bake, float current, out bool
             float width = lerp(0.5, 0.02, Prm(1));
             return BreakupCut(smoothstep(threshold - width, threshold + width, v), Prm(1), usedBreakup);
         }
-        case 6: return bake.x;
+        case 6: // Ambient occlusion, optionally stronger, with cavities and a darker underside (all 0 = the bake as it is).
+        {
+            float occ = saturate((1 - bake.x) * exp2(2 * Prm(0)));
+            occ += Prm(1) * saturate((0.5 - bake.y) * 2);
+            occ += Prm(2) * (1 - smoothstep(0, 0.5, (P.y - M.BoundsMin.y) * M.InvSize.y));
+            return 1 - saturate(occ);
+        }
         case 7: return bake.y;
         case 8: // Position gradient along X/Y/Z inside the model bounds.
         {
@@ -159,6 +167,7 @@ void CSPreviewPlane(uint3 id : SV_DispatchThreadID)
 [RootSignature(SP_RS)] [numthreads(8, 8, 1)]
 void CSMaskOp(uint3 id : SV_DispatchThreadID)
 {
+    id.xy += RegionOrigin;
     if (id.x >= M.Size || id.y >= M.Size) return;
     RWTexture2D<float> dst = ResourceDescriptorHeap[M.Dst];
     if (M.Op == 0) { dst[id.xy] = Prm(0); return; } // init
@@ -190,7 +199,7 @@ struct LayerConstants
     float Roughness; float Metallic; float Specular; float Ao;
     float HeightValue; float3 EmissionColor;
     uint Extra; uint Slot; uint Pos; uint Nrm;
-    uint Tan; uint NormalDetail; float InvExtent; float Pad0;
+    uint Tan; uint NormalDetail; float InvExtent; uint SpecularOut; // NoTexture in metallic projects
     float3 BMin; float Pad1;
 };
 ConstantBuffer<LayerConstants> L : register(b0);
@@ -201,7 +210,8 @@ struct FillExtra
     uint ColorMap; uint RoughMap; uint MetalMap; uint NormalMap;
     uint HeightMap; uint AoMap; uint EmissionMap; uint OpacityMap;
     uint Projection; float Tiling; float Sharpness; float NormalStrength;
-    float OpacityValue; uint NormalFlipY; float Pad0; float Pad1;
+    float OpacityValue; uint NormalFlipY; float Variation; float VariationScale;
+    float3 SpecularColor; uint SpecularMap;
 };
 
 float3 UnpackNormal(float4 v, FillExtra x)
@@ -259,6 +269,7 @@ float Blend1(float d, float s, uint mode, float a) { return Blend3(d.xxx, s.xxx,
 [RootSignature(SP_RS)] [numthreads(8, 8, 1)]
 void CSLayerFill(uint3 id : SV_DispatchThreadID)
 {
+    id.xy += RegionOrigin;
     if (id.x >= L.Size || id.y >= L.Size) return;
     float a = L.Opacity;
     if (L.Mask != NoTexture) { Texture2D<float> mask = ResourceDescriptorHeap[L.Mask]; a *= mask[id.xy]; }
@@ -274,6 +285,13 @@ void CSLayerFill(uint3 id : SV_DispatchThreadID)
     if (x.ColorMap != NoTexture) color *= SrgbToLinear(IMG(x.ColorMap).rgb);
     float rough = x.RoughMap != NoTexture ? IMG(x.RoughMap).r : L.Roughness;
     float metal = x.MetalMap != NoTexture ? IMG(x.MetalMap).r : L.Metallic;
+    float3 specular = x.SpecularColor * (x.SpecularMap != NoTexture ? SrgbToLinear(IMG(x.SpecularMap).rgb) : 1);
+    if (L.SpecularOut != NoTexture && x.MetalMap != NoTexture) // a metallic texture set in a specular project
+    {
+        specular = lerp(specular, color, metal);
+        color *= 1 - metal;
+    }
+    if (x.Variation > 0) rough = saturate(rough + (Fbm(p * L.InvExtent * x.VariationScale, 4, 0.6, 17) - 0.5) * x.Variation * 1.6);
     float ao = L.Ao * (x.AoMap != NoTexture ? IMG(x.AoMap).r : 1);
     float height = x.HeightMap != NoTexture ? (IMG(x.HeightMap).r * 2 - 1) * (abs(L.HeightValue) > 1e-4 ? L.HeightValue : 1) : L.HeightValue;
     float3 emission = L.EmissionColor * (x.EmissionMap != NoTexture ? SrgbToLinear(IMG(x.EmissionMap).rgb) : 1);
@@ -286,10 +304,11 @@ void CSLayerFill(uint3 id : SV_DispatchThreadID)
         float4 v = m[id.xy];
         if (L.Channels & 2) v.x = Blend1(v.x, rough, L.Blend, a);
         if (L.Channels & 4) v.y = Blend1(v.y, metal, L.Blend, a);
-        if (L.Channels & 8) v.z = Blend1(v.z, L.Specular, L.Blend, a);
+        if ((L.Channels & 8) && L.SpecularOut == NoTexture) v.z = Blend1(v.z, L.Specular, L.Blend, a);
         if (L.Channels & 16) v.w = Blend1(v.w, ao, L.Blend, a);
         m[id.xy] = saturate(v);
     }
+    if ((L.Channels & 8) && L.SpecularOut != NoTexture) { RWTexture2D<float4> s = ResourceDescriptorHeap[L.SpecularOut]; s[id.xy] = float4(saturate(Blend3(s[id.xy].rgb, specular, L.Blend, a)), 1); }
     if (L.Channels & 32) { RWTexture2D<float> h = ResourceDescriptorHeap[L.Height]; h[id.xy] = clamp(Blend1(h[id.xy], height, L.Blend, a), -1, 1); }
     if (L.Channels & 64) { RWTexture2D<float4> e = ResourceDescriptorHeap[L.Emission]; e[id.xy] = float4(max(Blend3(e[id.xy].rgb, emission, L.Blend, a), 0), 1); }
     if ((L.Channels & 128) && x.NormalMap != NoTexture)
@@ -308,13 +327,15 @@ struct PaintConstants
     uint Color; uint Material; uint Height; uint Emission;
     uint Mask; uint Size; uint Blend; uint Channels;
     uint P0; uint P1; uint P2; uint P3;
-    float Opacity; uint Pad0; uint Pad1; uint Pad2;
+    float Opacity; uint P4; uint NormalDetail; uint P5;
+    uint SpecularOut; uint Pad0; uint Pad1; uint Pad2;
 };
 ConstantBuffer<PaintConstants> PL : register(b0);
 
 [RootSignature(SP_RS)] [numthreads(8, 8, 1)]
 void CSLayerPaint(uint3 id : SV_DispatchThreadID)
 {
+    id.xy += RegionOrigin;
     if (id.x >= PL.Size || id.y >= PL.Size) return;
     float a = PL.Opacity;
     if (PL.Mask != NoTexture) { Texture2D<float> mask = ResourceDescriptorHeap[PL.Mask]; a *= mask[id.xy]; }
@@ -331,10 +352,28 @@ void CSLayerPaint(uint3 id : SV_DispatchThreadID)
         RWTexture2D<float4> t = ResourceDescriptorHeap[PL.Material];
         float4 v = t[id.xy];
         if (PL.Channels & 2) v.x = Blend1(v.x, m.x, PL.Blend, a * m.y);
-        if (PL.Channels & 4) v.y = Blend1(v.y, m.z, PL.Blend, a * m.w);
+        if ((PL.Channels & 4) && PL.SpecularOut == NoTexture) v.y = Blend1(v.y, m.z, PL.Blend, a * m.w);
         t[id.xy] = saturate(v);
     }
+    if (PL.P5 != NoTexture && PL.SpecularOut != NoTexture) // painted specular color
+    {
+        Texture2D<float4> p5 = ResourceDescriptorHeap[PL.P5];
+        float4 spec = p5[id.xy];
+        if ((PL.Channels & 4) && spec.a > 0) { RWTexture2D<float4> t = ResourceDescriptorHeap[PL.SpecularOut]; t[id.xy] = float4(saturate(Blend3(t[id.xy].rgb, spec.rgb, PL.Blend, a * spec.a)), 1); }
+    }
+    else if (PL.P5 != NoTexture) // applied specular level
+    {
+        Texture2D<float4> p5 = ResourceDescriptorHeap[PL.P5];
+        float2 spec = p5[id.xy].xy;
+        if (spec.y > 0) { RWTexture2D<float4> t = ResourceDescriptorHeap[PL.Material]; float4 v = t[id.xy]; v.z = saturate(Blend1(v.z, spec.x, PL.Blend, a * spec.y)); t[id.xy] = v; }
+    }
     if ((PL.Channels & 8) && h.y > 0) { RWTexture2D<float> t = ResourceDescriptorHeap[PL.Height]; t[id.xy] = clamp(Blend1(t[id.xy], h.x, PL.Blend, a * h.y), -1, 1); }
+    if (PL.P4 != NoTexture)
+    {
+        Texture2D<float4> p4 = ResourceDescriptorHeap[PL.P4];
+        float4 ln = p4[id.xy];
+        if (ln.w > 0) { RWTexture2D<float4> nd = ResourceDescriptorHeap[PL.NormalDetail]; nd[id.xy] = float4(normalize(lerp(nd[id.xy].xyz, ln.xyz, a * ln.w)), 1); }
+    }
     if ((PL.Channels & 16) && e.a > 0) { RWTexture2D<float4> t = ResourceDescriptorHeap[PL.Emission]; float4 v = t[id.xy]; t[id.xy] = float4(max(Blend3(v.rgb, e.rgb, PL.Blend, a * e.a), 0), 1); }
 }
 
@@ -345,6 +384,7 @@ ConstantBuffer<AnchorConstants> AN : register(b0);
 [RootSignature(SP_RS)] [numthreads(8, 8, 1)]
 void CSAnchor(uint3 id : SV_DispatchThreadID)
 {
+    id.xy += RegionOrigin;
     if (id.x >= AN.Size || id.y >= AN.Size) return;
     RWTexture2D<float4> c = ResourceDescriptorHeap[AN.Color];
     RWTexture2D<float> h = ResourceDescriptorHeap[AN.Height];
@@ -359,6 +399,7 @@ ConstantBuffer<FinalConstants> F : register(b0);
 [RootSignature(SP_RS)] [numthreads(8, 8, 1)]
 void CSFinalize(uint3 id : SV_DispatchThreadID)
 {
+    id.xy += RegionOrigin;
     if (id.x >= F.Size || id.y >= F.Size) return;
     Texture2D<float4> pos = ResourceDescriptorHeap[F.Pos];
     Texture2D<float> height = ResourceDescriptorHeap[F.Height];

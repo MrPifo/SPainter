@@ -11,7 +11,12 @@ max-distance   = 200.0             # Weiter geht nicht. 10 bis 10000
 frame-margin   = 1.15              # Rand beim "Frame Model". 1 bis 3
 start-yaw      = 0.6               # Startblick seitlich (Bogenmaß). -6.3 bis 6.3
 start-pitch    = 0.25              # Startblick von oben (Bogenmaß). -1.5 bis 1.5
+preview-yaw    = 0.7               # Fester Blick der Projektbilder: von rechts (Bogenmaß). -6.3 bis 6.3
+preview-pitch  = 0.5               # Und von oben (Bogenmaß). -1.5 bis 1.5
 start-distance = 3.2               # Startabstand. 0.1 bis 100
+
+[brush]
+lazy-radius = 80                    # Schnurlänge beim Smoothing auf Maximum (px). 0 bis 400
 
 [view2d]
 zoom-step             = 1.15       # Zoom pro Mausrad-Schritt. 1.01 bis 2

@@ -143,10 +143,10 @@ public record struct PreviewMaterial(ColorRgba BaseColor, float Roughness, float
 }
 
 /// <summary>Bindless indices of a texture set's composited maps (see SPainter.Engine).</summary>
-public readonly record struct MaterialMaps(uint Color, uint Material, uint Normal, uint Emission, uint Height, uint Bake, uint Thickness, uint Id, uint Bent, uint Baked)
+public readonly record struct MaterialMaps(uint Color, uint Material, uint Normal, uint Emission, uint Height, uint Bake, uint Thickness, uint Id, uint Bent, uint Baked, uint Specular)
 {
     public const uint None = uint.MaxValue;
-    public static MaterialMaps Empty => new(None, None, None, None, None, None, None, None, None, None);
+    public static MaterialMaps Empty => new(None, None, None, None, None, None, None, None, None, None, None);
 }
 
 /// <summary>Shadow catcher data from the engine: ground texture (sun shadow, AO), TLAS for shadow rays, ground square.</summary>
@@ -342,7 +342,7 @@ public sealed unsafe class ViewportRenderer : IDisposable
                 var k = stackalloc uint[20];
                 var f = (float*)k;
                 k[0] = cbv; k[1] = uv.Color; k[2] = uv.Material; k[3] = uv.Normal; k[4] = uv.Emission; k[5] = uv.Height; k[6] = uv.Bake; k[7] = uv.Thickness;
-                k[8] = uv.Id; k[9] = UvPosition; k[11] = (uint)Settings.View; k[16] = uv.Bent; k[17] = uv.Baked;
+                k[8] = uv.Id; k[9] = UvPosition; k[11] = (uint)Settings.View; k[16] = uv.Bent; k[17] = uv.Baked; k[18] = uv.Specular;
                 f[12] = Settings.UvPan.X; f[13] = Settings.UvPan.Y; f[14] = Settings.UvZoom; f[15] = width / (float)height;
                 list.SetGraphicsRoot32BitConstants(0, 20, k, 0);
                 list.SetPipelineState(_uvBackPso);
@@ -372,7 +372,7 @@ public sealed unsafe class ViewportRenderer : IDisposable
                 {
                     k[0] = cbv; k[1] = d.Mesh.VertexSrv;
                     k[2] = d.Maps.Color; k[3] = d.Maps.Material; k[4] = d.Maps.Normal; k[5] = d.Maps.Emission; k[6] = d.Maps.Height; k[7] = d.Maps.Bake;
-                    k[20] = d.Maps.Thickness; k[21] = d.Maps.Id; k[22] = d.Maps.Bent; k[23] = d.Maps.Baked;
+                    k[15] = d.Maps.Specular; k[20] = d.Maps.Thickness; k[21] = d.Maps.Id; k[22] = d.Maps.Bent; k[23] = d.Maps.Baked;
                     list.SetGraphicsRoot32BitConstants(0, 24, k, 0);
                     list.IASetIndexBuffer(d.Mesh.IndexView);
                     list.DrawIndexedInstanced((uint)d.Range.IndexCount, 1, (uint)d.Range.IndexStart, 0, 0);

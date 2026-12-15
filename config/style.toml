@@ -31,11 +31,11 @@ mask-picker   = 480                # Breite des Masken-Popups. 320 bis 800
 mask-picker-height = 400           # Höhe des Masken-Popups. 240 bis 900
 status-bar    = 24                 # Höhe der Statusleiste. 18 bis 40
 inline-field  = 92                 # Breite eines Felds in der Werkzeugleiste. 56 bis 200
-left-panel    = 280                # Startbreite linke Spalte. 220 bis 480
-right-panel   = 300                # Startbreite rechte Spalte. 240 bis 520
-center-min    = 360                # Mindestbreite der Mitte. 200 bis 800
-library       = 330                # Starthöhe der Library. 120 bis 800
+area-min      = 120                # Kleinste Breite und Höhe eines Fensterbereichs. 60 bis 400
 card-width    = 260                # Bake-Karte. 160 bis 600
+panel-max     = 560                # Größte Breite der Werkzeug-Einstellungen über der Ansicht. 300 bis 900
+project-tile  = 256                # Projektkachel auf der Startseite. 160 bis 480
+start-side    = 340                # Info-Spalte der Startseite. 260 bis 520
 
 [button]
 small-height  = 26                 # 16 bis 64

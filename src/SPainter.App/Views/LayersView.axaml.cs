@@ -11,7 +11,7 @@ using SPainter.Core.Document;
 
 namespace SPainter.App.Views;
 
-/// <summary>Layer list: add menu, context menu and moving layers by dragging.</summary>
+/// <summary>Layer list: add menu, context menu and moving layers and masks by dragging.</summary>
 public partial class LayersView : UserControl
 {
     const double DragThreshold = 5;
@@ -63,6 +63,8 @@ public partial class LayersView : UserControl
         if (Vm is not { } vm) yield break;
         yield return Item("Fill Layer", () => vm.AddFillCommand.Execute(null));
         yield return Item("Paint Layer", () => vm.AddPaintCommand.Execute(null));
+        yield return Item("Object Layer", () => vm.AddObjectsCommand.Execute(null));
+        yield return Item("Adjustment Layer", () => vm.AddAdjustmentCommand.Execute(null));
         yield return Item("Instance of Selected", () => vm.AddInstanceCommand.Execute(null), vm.Selected?.Layer is { } source && Instances.CanBeSource(source));
         yield return Item("Group", () => vm.AddGroupCommand.Execute(null));
         yield return Item("Ambient Occlusion", () => vm.AddOcclusionCommand.Execute(null));
@@ -83,6 +85,19 @@ public partial class LayersView : UserControl
         yield return add;
         if (vm.Selected is not { } row) yield break;
         yield return new Separator();
+        yield return Item("Cut", vm.Cut);
+        yield return Item("Copy", vm.Copy);
+        yield return Item("Paste", vm.Paste, vm.CanPaste);
+        yield return Item("Paste as Link", vm.PasteLink, vm.CanPasteLink);
+        yield return Item("Duplicate", vm.Duplicate);
+        if (row.Mask == null) yield return Item("Create Link", vm.CreateLink, Instances.CanBeSource(row.Layer));
+        else if (vm.LinkTargets is { Count: > 0 } targets)
+        {
+            var link = new MenuItem { Header = "Link To" };
+            foreach (var layer in targets) link.Items.Add(Item(layer.Name, () => vm.LinkMask(row.Mask, layer)));
+            yield return link;
+        }
+        yield return new Separator();
         if (row.Mask is { Type.TypeId: "sp.mask.paint" }) yield return Item("Paint Into Mask", vm.PaintIntoMask);
         yield return Item(row.Visible ? "Hide" : "Show", () => row.Visible = !row.Visible);
         if (row.CanCollapse) yield return Item(row.IsCollapsed ? "Expand" : "Collapse", () => row.ToggleCommand.Execute(null));
@@ -93,7 +108,9 @@ public partial class LayersView : UserControl
             yield return into;
         }
         yield return new Separator();
-        yield return Item("Delete", () => vm.RemoveCommand.Execute(null));
+        var delete = Item("Delete", () => vm.RemoveCommand.Execute(null));
+        delete.Classes.Add("danger");
+        yield return delete;
     }
 
     // ---------- Drag and drop ----------
@@ -103,7 +120,7 @@ public partial class LayersView : UserControl
         _pressed = null;
         if (!e.GetCurrentPoint(List).Properties.IsLeftButtonPressed || e.Source is not Visual v) return;
         if (v.FindAncestorOfType<Button>(true) != null || v.FindAncestorOfType<CheckBox>(true) != null) return;
-        if (v.FindAncestorOfType<ListBoxItem>(true)?.DataContext is not LayerItemViewModel { Mask: null } row) return;
+        if (v.FindAncestorOfType<ListBoxItem>(true)?.DataContext is not LayerItemViewModel row) return;
         _pressed = row;
         _start = e.GetPosition(List);
     }
@@ -116,21 +133,33 @@ public partial class LayersView : UserControl
         _dragging = true;
         Mark(null);
         _target = null;
-        if ((List.InputHitTest(pos) as Visual)?.FindAncestorOfType<ListBoxItem>(true) is not { DataContext: LayerItemViewModel row } item || !vm.CanDrop(_pressed.Layer, row)) return;
+        if ((List.InputHitTest(pos) as Visual)?.FindAncestorOfType<ListBoxItem>(true) is not { DataContext: LayerItemViewModel row } item) return;
         var share = e.GetPosition(item).Y / Math.Max(1, item.Bounds.Height);
-        _place = row.IsGroup && share is > 0.3 and < 0.7 ? DropPlace.Into : share < 0.5 ? DropPlace.Above : DropPlace.Below;
-        // A mask row stands for the layer above it in the list.
-        if (row.Mask != null) _place = DropPlace.Below;
+        if (_pressed.Mask is { } mask)
+        {
+            // Onto a layer: the mask goes there. Between effects: it changes the order.
+            if (row.Mask == mask || (row.Mask == null && row.Layer == _pressed.Layer)) return;
+            _place = row.Mask == null ? DropPlace.Into : share < 0.5 ? DropPlace.Above : DropPlace.Below;
+        }
+        else
+        {
+            if (!vm.CanDrop(_pressed.Layer, row)) return;
+            _place = row.IsGroup && share is > 0.3 and < 0.7 ? DropPlace.Into : share < 0.5 ? DropPlace.Above : DropPlace.Below;
+            // A mask row stands for the layer above it in the list.
+            if (row.Mask != null) _place = DropPlace.Below;
+        }
         _target = row;
         Mark(item);
     }
 
     void Released(object? sender, PointerReleasedEventArgs e)
     {
-        var (layer, target, place) = (_dragging ? _pressed?.Layer : null, _target, _place);
+        var (row, target, place) = (_dragging ? _pressed : null, _target, _place);
         End();
         e.Pointer.Capture(null);
-        if (layer != null && target != null) Vm?.Drop(layer, target, place);
+        if (row == null || target == null) return;
+        if (row.Mask != null) Vm?.DropMask(row.Mask, target, place);
+        else Vm?.Drop(row.Layer, target, place);
     }
 
     void Mark(ListBoxItem? item)

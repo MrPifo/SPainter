@@ -9,9 +9,15 @@ struct Surface
     float3 BaseColor; float Metallic;
     float PerceptualRoughness; float Specular; float Occlusion; float3 Emission;
     float3 N; float3 V;
+    float4 SpecColor; // rgb used instead of metalness when a = 1 (specular workflow)
 };
 
-float3 F0Of(Surface s) { return lerp(0.08 * s.Specular.xxx, s.BaseColor, s.Metallic); }
+float3 F0Of(Surface s) { return s.SpecColor.a > 0 ? s.SpecColor.rgb : lerp(0.08 * s.Specular.xxx, s.BaseColor, s.Metallic); }
+float3 DiffuseOf(Surface s)
+{
+    if (s.SpecColor.a > 0) return s.BaseColor * (1 - max(s.SpecColor.r, max(s.SpecColor.g, s.SpecColor.b)));
+    return s.BaseColor * (1 - s.Metallic) * (1 - 0.04);
+}
 
 float3 DirectLight(Surface s, float3 L, float3 radiance)
 {
@@ -23,7 +29,7 @@ float3 DirectLight(Surface s, float3 L, float3 radiance)
     // URP-style combined D*Vis term
     float spec = r2 / ((d * d) * max(0.1, LoH * LoH) * (r * 4 + 2));
     float3 f0 = F0Of(s);
-    float3 diffuse = s.BaseColor * (1 - s.Metallic) * (1 - 0.04);
+    float3 diffuse = DiffuseOf(s);
     return (diffuse / PI * PI + f0 * spec) * radiance * NoL; // URP folds PI into light intensity
 }
 
@@ -49,7 +55,7 @@ float3 AmbientLight(Surface s, FrameData f)
     float3 irradiance = irr.SampleLevel(LinearClamp, RotateY(s.N, -f.EnvRotation), 0).rgb;
     float NoV = saturate(dot(s.N, s.V));
     float3 f0 = F0Of(s);
-    float3 diffuse = s.BaseColor * (1 - s.Metallic) * (1 - 0.04);
+    float3 diffuse = DiffuseOf(s);
     float3 specular = prefiltered * EnvBRDFApprox(f0, pr, NoV);
     return (diffuse * irradiance + specular) * s.Occlusion * f.EnvIntensity;
 }

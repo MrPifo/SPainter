@@ -27,10 +27,9 @@ public sealed partial class ShelfToolViewModel : ObservableObject
     static readonly (string Label, LibraryKind Kind)[] Kinds =
     [
         ("Smart Materials", LibraryKind.SmartMaterial), ("Materials", LibraryKind.Material), ("Texture Sets", LibraryKind.TextureSet),
-        ("Brushes", LibraryKind.Brush), ("Alphas", LibraryKind.Alpha), ("HDRIs", LibraryKind.Hdri),
+        ("Brushes", LibraryKind.Brush), ("Alphas", LibraryKind.Alpha), ("HDRIs", LibraryKind.Hdri), ("Decals", LibraryKind.Decal),
     ];
     public static IReadOnlyList<string> Categories { get; } = Kinds.Select(k => k.Label).ToList();
-    public static IReadOnlyList<string> Projections { get; } = ["UV", "Triplanar"];
 
     readonly LibraryIndex _index;
     int _generation;
@@ -38,7 +37,6 @@ public sealed partial class ShelfToolViewModel : ObservableObject
     [ObservableProperty] public partial string? Category { get; set; } = Categories[0];
     [ObservableProperty] public partial string Search { get; set; } = "";
     [ObservableProperty] public partial ShelfItemViewModel? Selected { get; set; }
-    [ObservableProperty] public partial string? Projection { get; set; } = "UV";
     [ObservableProperty] public partial string Count { get; set; } = "";
 
     public ShelfToolViewModel(LibraryIndex index)
@@ -75,9 +73,11 @@ public sealed partial class ShelfToolViewModel : ObservableObject
 
     /// <summary>Applies an entry: materials become layers on the active texture set, brushes/alphas go to the brush, HDRIs to the viewport.</summary>
     [RelayCommand]
-    async Task Apply(ShelfItemViewModel? vm)
+    Task Apply(ShelfItemViewModel? vm) => Apply((vm ?? Selected)?.Item, null);
+
+    /// <summary>The same for an entry dropped on the model: materials go to the texture set under the mouse.</summary>
+    public async Task Apply(LibraryItem? item, TextureSet? target)
     {
-        var item = (vm ?? Selected)?.Item;
         if (item == null) return;
         var s = Session;
         try
@@ -86,16 +86,26 @@ public sealed partial class ShelfToolViewModel : ObservableObject
             {
                 case LibraryKind.SmartMaterial or LibraryKind.Material or LibraryKind.TextureSet:
                 {
-                    var spec = item.LayerSpec(Projection ?? "UV") ?? throw new InvalidOperationException("Entry has no layers.");
-                    using (s.Bus.BeginGroup($"Apply {item.Name}")) StackSpec.AddLayer(s.Bus, s.ActiveTextureSet.Stack, spec, CommandOrigin.Ui);
+                    var spec = item.LayerSpec("UV") ?? throw new InvalidOperationException("Entry has no layers.");
+                    var set = target ?? s.ActiveTextureSet;
+                    if (set != s.ActiveTextureSet) s.SelectTextureSet(set);
+                    using (s.Bus.BeginGroup($"Apply {item.Name}")) s.Select(StackSpec.AddLayer(s.Bus, set.Stack, spec, CommandOrigin.Ui));
                     break;
                 }
+                case LibraryKind.Decal:
+                    AppServices.Brush.ReloadShapes();
+                    AppServices.Brush.NewShape = item.Source;
+                    AppServices.Brush.Tool = PaintTool.Object;
+                    s.ReportStatus($"Click on the model to place {item.Name}");
+                    return;
                 case LibraryKind.Brush:
                     AppServices.Brush.Preset = item.Name;
                     if (AppServices.Brush.Tool == PaintTool.Navigate) AppServices.Brush.Tool = PaintTool.Paint;
                     break;
                 case LibraryKind.Alpha:
-                    AppServices.Brush.Alpha = item.Name;
+                    AppServices.Brush.ReloadPresets();
+                    if (AppServices.Brush.Presets.Contains(item.Name)) AppServices.Brush.Preset = item.Name;
+                    else AppServices.Brush.Alpha = item.Name;
                     break;
                 case LibraryKind.Hdri:
                     if (AppServices.Gpu is { } gpu && AppServices.Environments.Find(item.Name) is { } env) { await gpu.SetEnvironmentAsync(env); AppServices.Viewport?.RequestFrame(); }
@@ -126,7 +136,7 @@ public sealed partial class ShelfToolViewModel : ObservableObject
         if (Selected?.Item is not { Kind: LibraryKind.TextureSet } item) { Session.ReportStatus("Select a texture set to save it as a material."); return; }
         Directory.CreateDirectory(LibraryPaths.Materials);
         var file = Path.Combine(LibraryPaths.Materials, item.Name + ".json");
-        File.WriteAllText(file, new JsonObject { ["name"] = item.Name, ["description"] = item.Description, ["layer"] = TextureSetScanner.ToLayerSpec(item, Projection ?? "UV") }.ToJsonString(StackSpec.Indented));
+        File.WriteAllText(file, new JsonObject { ["name"] = item.Name, ["description"] = item.Description, ["layer"] = TextureSetScanner.ToLayerSpec(item, "UV") }.ToJsonString(StackSpec.Indented));
         _index.Rescan();
         Session.ReportStatus($"Material saved: {item.Name}");
     }

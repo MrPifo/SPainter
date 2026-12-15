@@ -1,0 +1,19 @@
+﻿<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:SPainter.App.ViewModels"
+             xmlns:ctl="using:SPainter.App.Controls"
+             x:Class="SPainter.App.Views.BrushBarView"
+             x:DataType="vm:BrushToolViewModel">
+  <!-- One row per value, labels and sliders in line. The settings of the tool come first, the brush below. -->
+  <StackPanel>
+    <ctl:ChoiceField Label="Kind" IsVisible="{Binding IsParticles}" ItemsSource="{Binding ParticleKinds}" SelectedItem="{Binding Particles}" />
+    <ctl:ParameterRow Label="Amount" IsInteger="True" IsVisible="{Binding IsParticles}" Minimum="1" Maximum="300" Value="{Binding ParticleAmount}" />
+    <ctl:ParameterRow Label="Gravity" IsVisible="{Binding IsParticles}" Minimum="0" Maximum="3" Value="{Binding ParticleGravity}" />
+    <ctl:ParameterRow Label="Length" IsInteger="True" IsVisible="{Binding IsParticles}" Minimum="1" Maximum="80" Value="{Binding ParticleLength}" />
+    <ctl:ChoiceField Label="Shape" IsVisible="{Binding IsObject}" ItemsSource="{Binding Shapes}" SelectedItem="{Binding NewShape}" />
+    <TextBox Classes="compact" Margin="0,4" Text="{Binding Text}" Watermark="Text" IsVisible="{Binding IsText}" />
+    <ctl:ParameterRow Label="Size" IsInteger="True" Minimum="1" Maximum="500" Value="{Binding Size}" />
+    <ctl:ParameterRow Label="Flow" Minimum="0" Maximum="1" Value="{Binding Flow}" />
+    <ctl:ParameterRow Label="Hardness" Minimum="0" Maximum="1" Value="{Binding Hardness}" />
+  </StackPanel>
+</UserControl>

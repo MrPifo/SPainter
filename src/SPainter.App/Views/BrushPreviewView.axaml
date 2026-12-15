@@ -1,0 +1,7 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:SPainter.App.ViewModels"
+             x:Class="SPainter.App.Views.BrushPreviewView"
+             x:DataType="vm:BrushToolViewModel">
+  <Image Source="{Binding Preview}" Margin="6" ToolTip.Tip="A stroke of a shaky hand with all brush settings, the material and one press." />
+</UserControl>

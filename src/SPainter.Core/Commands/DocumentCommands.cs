@@ -81,9 +81,54 @@ public static class LayerCommands
         new SetPropertyCommand<BakeValues>(b, "Settings", () => b.Values, b.Apply, values, "Bake Settings");
     public static ICommand SetExportFolder(Project p, string folder) => new SetPropertyCommand<string>(p, nameof(Project.ExportFolder), () => p.ExportFolder, x => p.ExportFolder = x, folder, "Set Export Folder");
     public static ICommand SetExportTemplate(Project p, string id) => new SetPropertyCommand<string>(p, nameof(Project.ExportTemplateId), () => p.ExportTemplateId, x => p.ExportTemplateId = x, id, "Set Export Template");
+    public static ICommand SetPlacement(SurfaceObject o, Placement value) => new SetPropertyCommand<Placement>(o, nameof(SurfaceObject.Placement), () => o.Placement, x => o.Placement = x, value, $"Move {o.Name}");
     public static ICommand SetPartVisible(MeshPartNode p, bool v) => new SetPropertyCommand<bool>(p, nameof(MeshPartNode.Visible), () => p.Visible, x => p.Visible = x, v, v ? $"Show {p.Name}" : $"Hide {p.Name}");
     public static ICommand SetResolution(TextureSet s, int size) => new SetPropertyCommand<int>(s, nameof(TextureSet.Resolution), () => s.Resolution, x => s.Resolution = x,
         size is 256 or 512 or 1024 or 2048 or 4096 or 8192 ? size : throw new Parameters.ParameterException($"Resolution {size} is not supported. Use 256, 512, 1024, 2048, 4096 or 8192."), $"Resolution {size}");
+}
+
+/// <summary>Adds an object to an object layer (index = position from bottom; -1 = top).</summary>
+public sealed class AddObjectCommand(ObjectLayer layer, SurfaceObject obj, int index = -1) : ICommand
+{
+    int _index = index;
+    public string Label => $"Add {obj.Name}";
+
+    public void Execute(CommandContext ctx)
+    {
+        if (_index < 0 || _index > layer.Objects.Count) _index = layer.Objects.Count;
+        layer.Objects.Insert(_index, obj);
+        obj.Parent = layer;
+        ctx.Report(new NodeAdded(obj, layer, _index));
+    }
+
+    public void Undo(CommandContext ctx)
+    {
+        layer.Objects.RemoveAt(_index);
+        obj.Parent = null;
+        ctx.Report(new NodeRemoved(obj, layer, _index));
+    }
+}
+
+public sealed class RemoveObjectCommand(SurfaceObject obj) : ICommand
+{
+    readonly ObjectLayer _layer = obj.Parent as ObjectLayer ?? throw new InvalidOperationException("The object is not in a layer.");
+    int _index;
+    public string Label => $"Remove {obj.Name}";
+
+    public void Execute(CommandContext ctx)
+    {
+        _index = _layer.Objects.IndexOf(obj);
+        _layer.Objects.RemoveAt(_index);
+        obj.Parent = null;
+        ctx.Report(new NodeRemoved(obj, _layer, _index));
+    }
+
+    public void Undo(CommandContext ctx)
+    {
+        _layer.Objects.Insert(_index, obj);
+        obj.Parent = _layer;
+        ctx.Report(new NodeAdded(obj, _layer, _index));
+    }
 }
 
 /// <summary>Inserts a layer into a stack or group (index = position from bottom; -1 = top).</summary>
@@ -115,10 +160,12 @@ public sealed class RemoveLayerCommand(Layer layer) : ICommand
     readonly ILayerContainer _container = layer.Parent as ILayerContainer ?? throw new InvalidOperationException("Layer is not in a stack.");
     readonly Node _parent = layer.Parent!;
     int _index;
+    List<MaskPromotion> _promoted = [];
     public string Label => $"Remove {layer.Name}";
 
     public void Execute(CommandContext ctx)
     {
+        _promoted = MaskPromotion.Run(ctx, Masks(layer).ToList());
         _index = _container.Layers.IndexOf(layer);
         _container.Layers.RemoveAt(_index);
         layer.Parent = null;
@@ -130,7 +177,9 @@ public sealed class RemoveLayerCommand(Layer layer) : ICommand
         _container.Layers.Insert(_index, layer);
         layer.Parent = _parent;
         ctx.Report(new NodeAdded(layer, _parent, _index));
+        MaskPromotion.Revert(ctx, _promoted);
     }
+    static IEnumerable<MaskEffect> Masks(Layer l) => l is GroupLayer g ? l.Masks.Concat(g.Layers.SelectMany(Masks)) : l.Masks;
 }
 
 /// <summary>Moves a layer within its stack or into another stack or group. <paramref name="to"/> = position from bottom, counted without the layer.</summary>
@@ -188,10 +237,14 @@ public sealed class RemoveMaskCommand(MaskEffect mask) : ICommand
 {
     readonly Layer _layer = mask.Parent as Layer ?? throw new InvalidOperationException("Mask effect is not on a layer.");
     int _index;
+    List<MaskPromotion> _promoted = [];
     public string Label => $"Remove {mask.Name}";
 
     public void Execute(CommandContext ctx)
     {
+        // An original with links only changes its place: one of the links goes instead.
+        _promoted = MaskPromotion.Run(ctx, [mask]);
+        if (_promoted.Count > 0) return;
         _index = _layer.Masks.IndexOf(mask);
         _layer.Masks.RemoveAt(_index);
         mask.Parent = null;
@@ -200,9 +253,41 @@ public sealed class RemoveMaskCommand(MaskEffect mask) : ICommand
 
     public void Undo(CommandContext ctx)
     {
+        if (_promoted.Count > 0) { MaskPromotion.Revert(ctx, _promoted); return; }
         _layer.Masks.Insert(_index, mask);
         mask.Parent = _layer;
         ctx.Report(new NodeAdded(mask, _layer, _index));
+    }
+}
+
+/// <summary>
+/// Moves a mask effect to another layer or to another place on its own layer. The effect keeps its id, so painted pixels
+/// stay. <paramref name="to"/> is the index from the bottom after the move (-1 = top).
+/// </summary>
+public sealed class MoveMaskCommand(MaskEffect mask, Layer target, int to = -1) : ICommand
+{
+    readonly Layer _source = mask.Parent as Layer ?? throw new InvalidOperationException("Mask effect is not on a layer.");
+    int _from, _to;
+    public string Label => $"Move {mask.Name}";
+
+    public void Execute(CommandContext ctx)
+    {
+        _from = _source.Masks.IndexOf(mask);
+        var count = target.Masks.Count - (target == _source ? 1 : 0);
+        _to = to < 0 || to > count ? count : to;
+        Move(ctx, _source, _from, target, _to);
+    }
+
+    public void Undo(CommandContext ctx) => Move(ctx, target, _to, _source, _from);
+
+    void Move(CommandContext ctx, Layer source, int from, Layer into, int index)
+    {
+        source.Masks.RemoveAt(from);
+        ctx.Report(new NodeRemoved(mask, source, from));
+        into.Masks.Insert(index, mask);
+        mask.Parent = into;
+        source.Touch(); into.Touch();
+        ctx.Report(new NodeAdded(mask, into, index));
     }
 }
 
@@ -242,15 +327,40 @@ public sealed class SetBreakupCommand(MaskEffect effect, MaskEffect? breakup) : 
 public sealed class SetGeneratorCommand(Layer layer, MaskEffect? generator) : ICommand
 {
     MaskEffect? _old;
+    List<MaskEffect> _links = [];
+    List<MaskPromotion> _promoted = [];
     public string Label => generator == null ? "Remove Generator" : $"Set Generator {generator.Name}";
 
     public void Execute(CommandContext ctx)
     {
         _old = layer.Generator;
-        Swap(ctx, _old, generator);
+        _links = [];
+        _promoted = [];
+        // Another type on an original: its links follow. Removing it: one link takes it over.
+        if (_old is { LinkOf: null } && generator != null)
+        {
+            _links = MaskLinks.LinksTo(ctx.Project, _old).ToList();
+            Retarget(ctx, generator);
+        }
+        else if (_old != null) _promoted = MaskPromotion.Run(ctx, [_old]);
+        Swap(ctx, _promoted.Count > 0 ? null : _old, generator);
     }
 
-    public void Undo(CommandContext ctx) => Swap(ctx, generator, _old);
+    public void Undo(CommandContext ctx)
+    {
+        Swap(ctx, generator, _promoted.Count > 0 ? null : _old);
+        if (_links.Count > 0) Retarget(ctx, _old!);
+        MaskPromotion.Revert(ctx, _promoted);
+    }
+
+    void Retarget(CommandContext ctx, MaskEffect to)
+    {
+        foreach (var link in _links)
+        {
+            (link.LinkOf, link.Type, link.Name) = (to.Id, to.Type, to.Name);
+            ctx.Report(new ParameterChanged(link, "link"));
+        }
+    }
 
     void Swap(CommandContext ctx, MaskEffect? from, MaskEffect? to)
     {

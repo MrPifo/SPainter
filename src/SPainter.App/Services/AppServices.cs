@@ -26,6 +26,21 @@ public static class AppServices
     /// <summary>True when the last run did not end cleanly and left a recovery file.</summary>
     public static bool CrashRecoveryAvailable { get; private set; }
     public static event Action<EditorSession>? SessionReplaced;
+    /// <summary>The open project follows the other material workflow now (switched, undone or another project).</summary>
+    public static event Action? WorkflowChanged;
+    static void WireWorkflow()
+    {
+        var session = Session;
+        void Sync()
+        {
+            var specular = session.Project.Workflow == MaterialWorkflow.Specular;
+            if (session != Session || Brush.IsSpecular == specular) return;
+            Brush.IsSpecular = specular;
+            WorkflowChanged?.Invoke();
+        }
+        session.Bus.Changed += _ => Sync();
+        Sync();
+    }
     static System.Threading.Timer? _autosave;
     public static GpuContext? Gpu { get; private set; }
     /// <summary>The live 3D viewport (camera, settings, offscreen render). Null until it has initialized.</summary>
@@ -85,9 +100,11 @@ public static class AppServices
         ModelData.DefaultProvider = LoadPreviewMesh;
         SPainter.Export.Exporter.BitDepth = AppState.Current.ExportBits;
         Session = EditorSession.CreateDefault(Log<EditorSession>());
+        ApplyUndoSteps();
         Session.Post = a => Avalonia.Threading.Dispatcher.UIThread.Post(a);
         WirePaint();
         WireRecent();
+        WireWorkflow();
         // Autosave: a recovery copy every 2 minutes while there are unsaved changes (on the UI thread, document owner).
         _autosave = new System.Threading.Timer(_ => Avalonia.Threading.Dispatcher.UIThread.Post(Autosave), null, TimeSpan.FromMinutes(AppConfig.Behavior.App.AutosaveMinutes), TimeSpan.FromMinutes(AppConfig.Behavior.App.AutosaveMinutes));
         LibraryPaths.EnsureCreated();
@@ -105,11 +122,13 @@ public static class AppServices
         session.Post = a => Avalonia.Threading.Dispatcher.UIThread.Post(a);
         var old = Session;
         Session = session;
+        ApplyUndoSteps();
         Gpu?.Engine.ResetPaint();
         Gpu?.ResetBake();
         _bakeCache.Clear();
         WirePaint();
         WireRecent();
+        WireWorkflow();
         SessionReplaced?.Invoke(session);
         old.Dispose();
         TrimMemory();
@@ -134,6 +153,7 @@ public static class AppServices
         s.FileStateChanged += () => Avalonia.Threading.Dispatcher.UIThread.Post(Add);
         // Everything is on disk: an older recovery copy must not be offered after a killed or hung run.
         s.Saved += () => { if (!s.IsDirty) DeleteRecovery(); };
+        s.Saved += () => ProjectPreviews.Capture(s);
     }
 
     /// <summary>Connects the session (document, file) with the GPU paint store: loading feeds it, saving reads it back.</summary>
@@ -218,6 +238,7 @@ public static class AppServices
     public static long CacheBytes => SPainter.IO.ProjectFiles.BakeCache.Bytes
         + (Directory.Exists(ThumbnailDir) ? new DirectoryInfo(ThumbnailDir).EnumerateFiles().Sum(f => f.Length) : 0);
     /// <summary>After the setting changed: the engine resizes the maps when the views draw again.</summary>
+    public static void ApplyUndoSteps() => Session.Bus.UndoLimit = AppState.Current.UndoSteps is > 0 and var n ? n : AppConfig.Limits.History.UndoSteps;
     public static void ApplyPreviewSize() => Gpu?.SetPreviewLimit(AppState.Current.PreviewSize);
     public static void ClearCache()
     {
@@ -251,7 +272,7 @@ public static class AppServices
 #else
         const bool debug = false;
 #endif
-        var env = Environments.Find(System.Environment.GetEnvironmentVariable("SPAINTER_ENV") ?? ViewportPrefs.Current.Environment ?? "") ?? Environments.Entries[0];
+        var env = Environments.Find(System.Environment.GetEnvironmentVariable("SPAINTER_ENV") ?? ViewportPrefs.Current.Environment ?? AppConfig.Limits.Environment.DefaultSky) ?? Environments.Entries[0];
         Gpu = new GpuContext(compositorLuid, debug && System.Environment.GetEnvironmentVariable("SPAINTER_GPU_DEBUG") == "1", Logging, env);
         Gpu.Engine.PaintSource = PaintSource;
         Gpu.Engine.BakeSource = BakeSource;
@@ -417,6 +438,7 @@ public sealed class GpuContext : IDisposable
         Engine.SetModel(project.Mesh.Model);
         SyncBake(project);
         Engine.Retain(project.ActiveSets);
+        Engine.ParkRemovedPaint(project);
         var maps = new Dictionary<string, MaterialMaps>(StringComparer.OrdinalIgnoreCase);
         foreach (var set in project.ActiveSets)
         {

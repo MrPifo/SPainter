@@ -3,15 +3,33 @@
              xmlns:vm="using:SPainter.App.ViewModels"
              xmlns:ctl="using:SPainter.App.Controls"
              xmlns:vp="using:SPainter.App.Viewport"
+             xmlns:views="using:SPainter.App.Views"
              x:Class="SPainter.App.Views.ViewportView"
              x:DataType="vm:MainWindowViewModel">
   <Grid>
     <vp:ViewportControl x:Name="Viewport" Session="{Binding Session}" Focusable="True" />
-    <Canvas IsHitTestVisible="False">
+    <Canvas IsHitTestVisible="False" ClipToBounds="True">
+      <Image x:Name="StencilPreview" Opacity="0.35" Stretch="Fill" IsVisible="False" />
+      <Polyline x:Name="SelectionOutline" Classes="selection" IsVisible="False" />
+      <Polyline x:Name="GizmoProjector" Classes="projector" IsVisible="False" />
+      <Line x:Name="GizmoDirection" Classes="gizmo" IsVisible="False" />
+      <Line x:Name="GizmoLine" Classes="gizmo" IsVisible="False" />
+      <Line x:Name="GizmoAcross" Classes="gizmo" IsVisible="False" />
+      <Line x:Name="GizmoUp" Classes="gizmo" IsVisible="False" />
+      <Polygon x:Name="GizmoAcrossTip" Classes="gizmoTip" IsVisible="False" />
+      <Polygon x:Name="GizmoUpTip" Classes="gizmoTip" IsVisible="False" />
+      <Ellipse x:Name="GizmoCenter" Classes="gizmoHandle" IsVisible="False" />
+      <Ellipse x:Name="GizmoHandle" Classes="gizmoHandle" IsVisible="False" />
+      <Ellipse x:Name="GizmoTilt" Classes="tiltHandle" IsVisible="False" />
       <Ellipse x:Name="BrushCursor" Classes="brushCursor" IsVisible="False" />
     </Canvas>
     <!-- Overlays are normal Avalonia controls on top of the D3D12 image (no airspace issue). -->
-    <Border HorizontalAlignment="Left" VerticalAlignment="Top" Classes="overlayCard">
+    <Grid ColumnDefinitions="Auto,*" VerticalAlignment="Top">
+    <Border x:Name="ToolCard" Classes="overlayCard" VerticalAlignment="Top">
+      <views:ToolBarView x:Name="Tools" />
+    </Border>
+    <StackPanel Grid.Column="1">
+    <Border x:Name="ViewCard" HorizontalAlignment="Left" Classes="overlayCard joined">
       <StackPanel Orientation="Horizontal" Spacing="6">
         <ctl:AccentComboBox x:Name="ViewBox" Size="Small" MinWidth="120" ToolTip.Tip="Channel view" />
         <ctl:AccentButton x:Name="LookButton" Size="Small" Icon="view" Content="Environment">
@@ -32,12 +50,14 @@
                   </StackPanel>
                 </ctl:Section>
                 <ctl:Section Title="Show" StateKey="view.show">
-                  <WrapPanel ItemSpacing="4" LineSpacing="4">
+                  <Border Classes="segments">
+                  <ctl:SegmentPanel>
                     <ctl:AccentButton x:Name="SunToggle" Size="Small" IsToggle="True" IsChecked="True" Content="Sun" ToolTip.Tip="Sun light with ray-traced shadows" />
                     <ctl:AccentButton x:Name="ShadowToggle" Size="Small" IsToggle="True" IsChecked="True" Content="Ground" ToolTip.Tip="Shadow catcher: shadow and contact darkening on an invisible ground" />
                     <ctl:AccentButton x:Name="FxaaToggle" Size="Small" IsToggle="True" IsChecked="True" Content="FXAA" ToolTip.Tip="FXAA anti-aliasing on top of 4x MSAA" />
                     <ctl:AccentButton x:Name="AoToggle" Size="Small" IsToggle="True" IsChecked="True" Content="AO" ToolTip.Tip="Baked mesh ambient occlusion in the viewport (export is not affected)" />
-                  </WrapPanel>
+                  </ctl:SegmentPanel>
+                  </Border>
                 </ctl:Section>
               </StackPanel>
             </Flyout>
@@ -45,6 +65,11 @@
         </ctl:AccentButton>
       </StackPanel>
     </Border>
+    </StackPanel>
+    </Grid>
+    <ctl:FloatingPanel x:Name="BrushCard" HorizontalAlignment="Left" VerticalAlignment="Top">
+      <views:BrushBarView x:Name="BrushBar" />
+    </ctl:FloatingPanel>
     <Border x:Name="PerfPanel" HorizontalAlignment="Right" VerticalAlignment="Top" Classes="overlayCard" IsHitTestVisible="False">
       <TextBlock x:Name="PerfText" Classes="mono" />
     </Border>

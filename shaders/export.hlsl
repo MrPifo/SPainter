@@ -46,12 +46,12 @@ struct PackConstants
     uint Color; uint Material; uint Height; uint Emission;
     uint Normal; uint Bake; uint Nearest; uint Dst;
     uint Size; uint Sources; uint Flags; uint Thick;
-    uint Ids; uint Pad0; uint Pad1; uint Pad2;
+    uint Ids; uint Specular; uint Pad1; uint Pad2;
 };
 ConstantBuffer<PackConstants> P : register(b0);
 
 // Source codes (see ExportSource in C#).
-static float ThickV; static float4 IdV;
+static float ThickV; static float4 IdV; static float3 SpecV;
 float Fetch(uint code, float4 c, float4 m, float h, float3 e, float3 n, float2 bake)
 {
     switch (code)
@@ -69,10 +69,11 @@ float Fetch(uint code, float4 c, float4 m, float h, float3 e, float3 n, float2 b
         case 18: return bake.y; case 19: return bake.x;
         case 20: return ThickV;
         case 21: return IdV.r; case 22: return IdV.g; case 23: return IdV.b;
+        case 24: return SpecV.r; case 25: return SpecV.g; case 26: return SpecV.b;
         default: return 0;
     }
 }
-bool IsColor(uint code) { return (code >= 2 && code <= 4) || (code >= 15 && code <= 17) || (code >= 21 && code <= 23); }
+bool IsColor(uint code) { return (code >= 2 && code <= 4) || (code >= 15 && code <= 17) || (code >= 21 && code <= 26); }
 float ToSrgb(float v) { return v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1 / 2.4) - 0.055; }
 
 [RootSignature(SP_RS)] [numthreads(8, 8, 1)]
@@ -96,6 +97,8 @@ void CSPack(uint3 id : SV_DispatchThreadID)
     Texture2D<float> thickMap = ResourceDescriptorHeap[P.Thick];
     Texture2D<float4> idMap = ResourceDescriptorHeap[P.Ids];
     ThickV = thickMap[p]; IdV = idMap[p];
+    SpecV = 0.04;
+    if (P.Specular != Empty) { Texture2D<float4> specMap = ResourceDescriptorHeap[P.Specular]; SpecV = specMap[p].rgb; }
     float4 o;
     [unroll] for (uint i = 0; i < 4; i++)
     {

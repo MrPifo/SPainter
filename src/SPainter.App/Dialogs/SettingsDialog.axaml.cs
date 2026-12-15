@@ -14,6 +14,7 @@ public partial class SettingsDialog : Window
     readonly Dictionary<string, ShortcutField> _keys = [];
     readonly Dictionary<string, AccentButton> _resets = [];
 
+    static readonly (string Text, int Bits)[] UndoChoices = [("Default", 0), ("50", 50), ("100", 100), ("200", 200), ("500", 500), ("1000", 1000), ("2000", 2000)];
     static readonly (string Text, int Bits)[] PreviewChoices = [("Set resolution", 0), ("4096", 4096), ("2048", 2048)];
     static readonly (string Text, int Bits)[] ExportChoices = [("From template", 0), ("8 bit", 8), ("16 bit", 16)];
     static readonly (string Text, int Bits)[] ColorChoices = [("Default", 0), ("8 bit", 8), ("16 bit", 16)];
@@ -38,6 +39,7 @@ public partial class SettingsDialog : Window
         }
         UpdateResetAll();
         UpdateCacheSize();
+        Fill(UndoBox, UndoChoices, AppState.Current.UndoSteps);
         Fill(PreviewBox, PreviewChoices, AppState.Current.PreviewSize);
         Fill(ExportBitsBox, ExportChoices, AppState.Current.ExportBits);
         Fill(ColorBitsBox, ColorChoices, AppState.Current.CacheColorBits);
@@ -95,12 +97,14 @@ public partial class SettingsDialog : Window
         AppState.Change(s =>
         {
             s.PreviewSize = Chosen(PreviewBox, PreviewChoices);
+            s.UndoSteps = Chosen(UndoBox, UndoChoices);
             s.ExportBits = Chosen(ExportBitsBox, ExportChoices);
             s.CacheColorBits = Chosen(ColorBitsBox, ColorChoices);
             s.CacheMonoBits = Chosen(MonoBitsBox, MonoChoices);
         });
         SPainter.Export.Exporter.BitDepth = AppState.Current.ExportBits;
         AppServices.ApplyPreviewSize();
+        AppServices.ApplyUndoSteps();
         Close(true);
     }
 

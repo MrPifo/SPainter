@@ -34,6 +34,11 @@ namespace Sperlich.SPainterLink
                 switch (map.property)
                 {
                     case "_MetallicGlossMap": Set(mat, "_Smoothness", 1f); Set(mat, "_SmoothnessTextureChannel", 0f); Set(mat, "_Metallic", 1f); break;
+                    case "_SpecGlossMap":
+                        Set(mat, "_WorkflowMode", 0f); Set(mat, "_Smoothness", 1f); Set(mat, "_GlossMapScale", 1f); Set(mat, "_SmoothnessTextureChannel", 0f);
+                        if (mat.HasProperty("_SpecColor")) mat.SetColor("_SpecColor", Color.white);
+                        mat.EnableKeyword("_SPECULAR_SETUP");
+                        break;
                     case "_BumpMap": Set(mat, "_BumpScale", 1f); break;
                     case "_OcclusionMap": Set(mat, "_OcclusionStrength", 1f); break;
                     case "_EmissionMap":

@@ -1,3 +1,6 @@
+using SPainter.Core.Document;
+using SPainter.Core.Layout;
+using Avalonia.Data;
 using SPainter.Core.Config;
 using System.Diagnostics;
 using Avalonia.Controls;
@@ -34,18 +37,29 @@ public partial class MainWindow : Window, IShortcutHandler
         {
             ["project.new"] = NewAsync, ["project.open"] = OpenAsync, ["project.save"] = () => SaveAsync(false), ["project.saveAs"] = () => SaveAsync(true),
             ["mesh.bake"] = BakeAsync,
+            ["layer.delete"] = () => { Vm?.Layers.RemoveCommand.Execute(null); return Task.CompletedTask; },
             ["edit.undo"] = () => { Vm?.UndoCommand.Execute(null); return Task.CompletedTask; },
             ["edit.redo"] = () => { Vm?.RedoCommand.Execute(null); return Task.CompletedTask; },
         };
         BindShortcuts();
+        // Not a key binding: those come before the focused control, and a text field needs its Delete key.
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Handled || e.Source is TextBox || Shortcuts.Gesture("layer.delete") is not { } g || !g.Matches(e)) return;
+            e.Handled = true;
+            RunShortcut("layer.delete");
+        });
         WireBakeProcess();
         WireLayout();
         Shortcuts.Changed += BindShortcuts;
         AddHandler(DragDrop.DropEvent, OnDrop);
-        AppServices.SessionReplaced += s => DataContext = new MainWindowViewModel(s);
+        ToolMemory.Start(); // before the views: they subscribe to the new session after the tool is back
+        AppServices.SessionReplaced += s => { DataContext = new MainWindowViewModel(s); Start.IsVisible = false; };
+        WireStart();
         Opened += async (_, _) =>
         {
             await OfferRecoveryAsync();
+            if (WantsStartScreen()) Start.Show();
             if (McpService.WantedAtStartup || System.Environment.GetEnvironmentVariable("SPAINTER_MCP") == "1") Vm!.McpEnabled = true;
             if (System.Environment.GetEnvironmentVariable("SPAINTER_SNAPSHOT") is { Length: > 0 } snap) await UiSnapshot.RunAsync(this, snap);
         };
@@ -57,14 +71,18 @@ public partial class MainWindow : Window, IShortcutHandler
 
     public IReadOnlyList<string> ShortcutIds => [.. _shortcuts.Keys];
 
-    public async void RunShortcut(string id) => await _shortcuts[id]();
+    public async void RunShortcut(string id)
+    {
+        if (Start.IsVisible && id is not ("project.new" or "project.open")) return; // nothing behind the start screen changes
+        await _shortcuts[id]();
+    }
 
     /// <summary>Window shortcuts from the shortcut table (user-editable), also shown in the menus and tooltips.</summary>
     void BindShortcuts()
     {
         KeyBindings.Clear();
         foreach (var id in ShortcutIds)
-            if (Shortcuts.Gesture(id) is { } g) KeyBindings.Add(new KeyBinding { Gesture = g, Command = new RelayCommand(() => RunShortcut(id)) });
+            if (id != "layer.delete" && Shortcuts.Gesture(id) is { } g) KeyBindings.Add(new KeyBinding { Gesture = g, Command = new RelayCommand(() => RunShortcut(id)) });
         foreach (var (item, id) in new[] { (NewItem, "project.new"), (OpenItem, "project.open"), (SaveItem, "project.save"), (SaveAsItem, "project.saveAs"),
                      (BakeItem, "mesh.bake"), (UndoItem, "edit.undo"), (RedoItem, "edit.redo") })
             item.InputGesture = Shortcuts.Gesture(id);
@@ -143,7 +161,8 @@ public partial class MainWindow : Window, IShortcutHandler
         AppServices.BakeActiveChanged += active => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
             BakeLock.IsVisible = active;
-            LeftPanel.IsEnabled = RightPanel.IsEnabled = Tools.IsEnabled = StatusBar.IsEnabled = MenuBar.IsEnabled = !active;
+            StatusBar.IsEnabled = MenuBar.IsEnabled = !active;
+            Areas.Lock(active, v => v.Id is "view3d" or "uv"); // the camera stays free
             if (active) UpdateBakeProgress();
             RefreshBakeHint();
         });
@@ -191,40 +210,86 @@ public partial class MainWindow : Window, IShortcutHandler
     /// <summary>Fixed panels; only their sizes can be dragged and are remembered. A tool choice opens the brush settings.</summary>
     void WireLayout()
     {
-        ApplyLayout();
+        SetupAreas();
+        // The menu bar opens on clicks only: hovering another title does not switch menus.
+        foreach (var item in MainMenu.Items.OfType<MenuItem>())
+            item.AddHandler(MenuItem.PointerEnteredItemEvent, (sender, e) => { if (MainMenu.IsOpen && e.Source == sender) e.Handled = true; });
         AppServices.Brush.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(BrushToolViewModel.Tool) && Vm is { } vm && AppServices.Brush.Tool != SPainter.Application.Painting.PaintTool.Navigate) vm.ShowBrush = true;
         };
     }
 
-    void ApplyLayout()
+    #region Areas
+    /// <summary>What an area can show. The views of the view model get their part of it as data context.</summary>
+    static IReadOnlyList<AreaView> AreaViews =>
+    [
+        new("view3d", "3D View", "box", () => (new ViewportView(), null), Single: true),
+        new("uv", "UV View", "grid-2x2", () => (new ViewportView { Is2D = true }, null), Single: true),
+        new("layers", "Layers", "layers", () => Panel(new LayersView(), "Layers")),
+        new("sets", "Project", "folder", () => Panel(new TextureSetsView(), "TextureSets")),
+        new("library", "Library", "library", () => Panel(new ShelfView(), "Shelf")),
+        new("properties", "Properties", "sliders-horizontal", () => Panel(new InspectorView(), null)),
+        new("brush", "Brush", "paintbrush", () => Panel(new BrushView(), "Brush")),
+        new("preview", "Brush Preview", "eye", () => Panel(new BrushPreviewView(), "Brush")),
+        new("history", "History", "clock", () => Panel(new HistoryView(), "History")),
+        new("log", "Log", "list", () => Panel(new LogView(), "Log")),
+    ];
+
+    /// <summary>A view as area content. Its title bar goes away; the buttons of it move into the area header.</summary>
+    static (Control, Control?) Panel(Control view, string? part)
     {
-        var style = AppConfig.Style.Size;
-        var state = AppState.Current;
-        WorkArea.ColumnDefinitions[0].Width = new GridLength(state.LeftWidth > 0 ? state.LeftWidth : style.LeftPanel);
-        WorkArea.ColumnDefinitions[4].Width = new GridLength(state.RightWidth > 0 ? state.RightWidth : style.RightPanel);
-        WorkArea.ColumnDefinitions[2].MinWidth = style.CenterMin;
-        LeftColumn.RowDefinitions[2].Height = new GridLength(state.LibraryHeight > 0 ? state.LibraryHeight : style.Library);
-        var share = state.UvShare is > 0 and < 1 ? state.UvShare : 0.5;
-        ViewSplit.ColumnDefinitions[0].Width = new GridLength(1 - share, GridUnitType.Star);
-        ViewSplit.ColumnDefinitions[2].Width = new GridLength(share, GridUnitType.Star);
+        if (part != null) view.Bind(DataContextProperty, new Binding(part));
+        var panel = new Border { Child = view };
+        panel.Classes.Add("panel");
+        if (view.FindControl<Border>("TitleBar") is not { } title || view.FindControl<StackPanel>("Actions") is not { } actions) return (panel, null);
+        ((Avalonia.Controls.Panel)actions.Parent!).Children.Remove(actions);
+        title.IsVisible = false;
+        actions.Bind(DataContextProperty, Avalonia.AvaloniaObjectExtensions.GetObservable(view, DataContextProperty));
+        return (panel, actions);
     }
 
-    void OnSplit(object? s, VectorEventArgs e) => AppState.Change(state =>
+    void SetupAreas()
     {
-        state.LeftWidth = WorkArea.ColumnDefinitions[0].ActualWidth;
-        state.RightWidth = WorkArea.ColumnDefinitions[4].ActualWidth;
-        state.LibraryHeight = LeftColumn.RowDefinitions[2].ActualHeight;
-        var (a, b) = (ViewSplit.ColumnDefinitions[0].ActualWidth, ViewSplit.ColumnDefinitions[2].ActualWidth);
-        if (a + b > 0) state.UvShare = b / (a + b);
-    });
+        Areas.Setup(AreaViews, AppState.Current.Areas ?? DefaultAreas());
+        Areas.LayoutChanged += (before, after) =>
+        {
+            AppState.Change(s => s.Areas = after);
+            Session.Bus.Execute(new LayoutCommand(before, after, ShowAreas));
+        };
+        foreach (var view in Areas.Views)
+        {
+            var item = new MenuItem { Header = view.Title, Icon = AreaHost.Icon(view) };
+            item.Click += (_, _) => { if (!Areas.Add(view.Id)) Vm!.Status = $"{view.Title} is already open."; };
+            NewWindowMenu.Items.Add(item);
+        }
+    }
+
+    void ShowAreas(List<Area> areas)
+    {
+        Areas.Show(areas);
+        AppState.Change(s => s.Areas = AreaLayout.Copy(areas));
+    }
+
+    static List<Area> DefaultAreas()
+    {
+        static Area A(string view, double l, double t, double r, double b) => new() { View = view, L = l, T = t, R = r, B = b };
+        return
+        [
+            A("sets", 0, 0, 0.17, 0.3), A("layers", 0, 0.3, 0.17, 0.66), A("library", 0, 0.66, 0.17, 1),
+            A("view3d", 0.17, 0, 0.5, 1), A("uv", 0.5, 0, 0.81, 1),
+            A("properties", 0.81, 0, 1, 0.72), A("preview", 0.81, 0.72, 1, 1),
+        ];
+    }
 
     void OnResetLayout(object? s, RoutedEventArgs e)
     {
-        AppState.Change(state => { state.LeftWidth = state.RightWidth = state.LibraryHeight = state.UvShare = 0; });
-        ApplyLayout();
+        var before = AppState.Current.Areas ?? DefaultAreas();
+        var after = DefaultAreas();
+        ShowAreas(after);
+        Session.Bus.Execute(new LayoutCommand(before, after, ShowAreas));
     }
+    #endregion
 
     async void OnCopyMcpConfig(object? s, RoutedEventArgs e)
     {
@@ -239,6 +304,56 @@ public partial class MainWindow : Window, IShortcutHandler
         Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
     }
 
+    // ---------- Start screen ----------
+
+    void WireStart()
+    {
+        Start.CreateRequested += async options => { if (await ConfirmDiscardAsync()) await CreateAsync(options); };
+        Start.OpenRequested += async () => await OpenAsync();
+        Start.ProjectRequested += async project => { if (await ConfirmDiscardAsync()) await OpenPathAsync(project.Path); };
+        Start.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) Workspace.IsEnabled = !Start.IsVisible; };
+        AddHandler(KeyDownEvent, (_, e) => { if (Start.IsVisible && e.Key == Avalonia.Input.Key.Escape) { Start.IsVisible = false; e.Handled = true; } }, RoutingStrategies.Tunnel);
+    }
+
+    void OnStartScreen(object? s, RoutedEventArgs e) => Start.Show();
+
+    async Task CreateAsync(NewProjectOptions options)
+    {
+        await ShowLoadingAsync("Creating project...", null);
+        try
+        {
+            AppServices.ReplaceSession(EditorSession.CreateDefault(AppServices.Log<EditorSession>(), options.Workflow));
+            if (options.Mesh is { } mesh) await Session.ImportMeshAsync(mesh);
+            foreach (var set in Session.Project.ActiveSets.Where(t => t.Resolution != options.Resolution).ToList()) Session.Bus.Execute(LayerCommands.SetResolution(set, options.Resolution));
+            await FirstFrameAsync();
+        }
+        finally { Loading.IsVisible = false; }
+    }
+
+    /// <summary>Puts the loading card up and waits until it is on screen.</summary>
+    async Task ShowLoadingAsync(string text, Avalonia.Media.Imaging.Bitmap? picture)
+    {
+        (LoadingText.Text, LoadingPicture.Source, LoadingFrame.IsVisible) = (text, picture, picture != null);
+        Loading.IsVisible = true;
+        await Task.Delay(80);
+    }
+
+    /// <summary>The model and textures go to the graphics card with the first frame: the card stays until then.</summary>
+    static async Task FirstFrameAsync()
+    {
+        await Task.Delay(30);
+        if (AppServices.Viewport is { } view) await view.NextFrame();
+    }
+
+    /// <summary>At a normal start only: not when a file was opened or recovered, and not in test runs.</summary>
+    bool WantsStartScreen()
+    {
+        if (System.Environment.GetEnvironmentVariable("SPAINTER_START") == "1") return true;
+        if (new[] { "SPAINTER_MESH", "SPAINTER_SNAPSHOT", "SPAINTER_MCP" }.Any(v => !string.IsNullOrEmpty(System.Environment.GetEnvironmentVariable(v)))) return false;
+        if (System.Environment.GetCommandLineArgs().Skip(1).Any(a => a.EndsWith(ProjectFile.Extension, StringComparison.OrdinalIgnoreCase))) return false;
+        return Session.FilePath == null && !Session.IsDirty;
+    }
+
     // ---------- Project files ----------
 
     /// <summary>Asks to save unsaved changes. False = the user cancelled.</summary>
@@ -251,7 +366,10 @@ public partial class MainWindow : Window, IShortcutHandler
 
     async Task NewAsync()
     {
-        if (await ConfirmDiscardAsync()) AppServices.ReplaceSession(EditorSession.CreateDefault(AppServices.Log<EditorSession>()));
+        if (!await ConfirmDiscardAsync()) return;
+        var answer = await ConfirmDialog.AskAsync(this, "New Project", "Which material workflow does the project follow?", "Metallic", "Specular");
+        if (answer == ConfirmResult.Cancel) return;
+        AppServices.ReplaceSession(EditorSession.CreateDefault(AppServices.Log<EditorSession>(), answer == ConfirmResult.Secondary ? MaterialWorkflow.Specular : MaterialWorkflow.Metallic));
     }
 
     async Task OpenAsync()
@@ -265,16 +383,20 @@ public partial class MainWindow : Window, IShortcutHandler
     {
         try
         {
+            await ShowLoadingAsync($"Opening {(recovery ? "recovered work" : Path.GetFileNameWithoutExtension(path))}...", recovery ? null : ProjectPreviews.Load(path).Picture);
             var cache = Path.Combine(AppServices.DataDir, "meshes");
             var loaded = await Task.Run(() => EditorSession.Read(path, cache));
             var session = EditorSession.FromLoaded(path, loaded, AppServices.Log<EditorSession>()); // the command bus must be created on the UI thread
             if (recovery) session.RestoreFile(AppServices.RecoveryOrigin);
             AppServices.ReplaceSession(session);
+            await FirstFrameAsync();
+            Loading.IsVisible = false;
             Vm!.Status = recovery ? "Recovered unsaved work. Save it to keep it." : $"Opened {Path.GetFileName(path)}";
             if (loaded.Warnings.Count > 0) ToastHost.Show($"Parts of the file could not be read ({loaded.Warnings.Count}). Details in the log.", ToastKind.Error);
         }
         catch (Exception e)
         {
+            Loading.IsVisible = false;
             AppServices.Log<MainWindow>().LogError(e, "Open failed: {Path}", path);
             if (!File.Exists(path)) AppState.RemoveRecent(path);
             await ConfirmDialog.AskAsync(this, "Could not open project", $"{Path.GetFileName(path)}: {e.Message}", "OK", cancel: false);
@@ -320,7 +442,7 @@ public partial class MainWindow : Window, IShortcutHandler
         if (await ConfirmDiscardAsync()) { _closingConfirmed = true; Close(); }
     }
 
-    static void SaveState() { AppState.SaveNow(); ViewportPrefs.SaveNow(); }
+    static void SaveState() { AppState.SaveNow(); ViewportPrefs.SaveNow(); ToolMemory.SaveNow(); }
 
     /// <summary>Fills File > Open Recent when it opens (missing files are dropped).</summary>
     void OnRecentOpened(object? s, RoutedEventArgs e)
@@ -366,14 +488,28 @@ public partial class MainWindow : Window, IShortcutHandler
             if (await ConfirmDiscardAsync()) await OpenPathAsync(spt);
         }
         else if (paths.FirstOrDefault(MeshImporter.IsSupported) is { } mesh) await Session.ImportMeshAsync(mesh);
+        else DropMaterials(paths);
+    }
+
+    /// <summary>Dropped images become fill layers (one per texture set), triplanar so that tiles have no seams.</summary>
+    void DropMaterials(List<string> paths)
+    {
+        var files = paths.SelectMany(p => Directory.Exists(p) ? Directory.EnumerateFiles(p, "*", SearchOption.AllDirectories) : [p]);
+        var items = TextureSetScanner.Group(files, plainAsColor: true).ToList();
+        if (items.Count == 0) return;
+        if (items.Count > AppConfig.Limits.Layers.MaxDroppedSets) { Session.ReportStatus($"{items.Count} texture sets: too many for one drop. Use Library > Import."); return; }
+        using (Session.Bus.BeginGroup("Drop Material"))
+            foreach (var item in items)
+                StackSpec.AddLayer(Session.Bus, Session.ActiveTextureSet.Stack, TextureSetScanner.ToLayerSpec(item, "Triplanar"), CommandOrigin.Ui);
+        Session.ReportStatus($"Added {items.Count} material layer(s): {string.Join(", ", items.Select(i => i.Name))}");
     }
 
     // ---------- Export ----------
 
     async Task ExportAsync()
     {
-        var templates = ExportTemplates.Load(LibraryPaths.ExportTemplates, m => Vm!.Status = m);
         var p = Session.Project;
+        var templates = ExportTemplates.Load(LibraryPaths.ExportTemplates, m => Vm!.Status = m).Where(t => t.Workflow == p.Workflow).ToList();
         var choice = await ExportDialog.AskAsync(this, templates, p.ExportTemplateId, p.ExportFolder);
         if (choice == null) return;
         using (Session.Bus.BeginGroup("Export Settings"))
@@ -387,7 +523,7 @@ public partial class MainWindow : Window, IShortcutHandler
     async Task QuickExportAsync()
     {
         var p = Session.Project;
-        var template = ExportTemplates.Load(LibraryPaths.ExportTemplates).FirstOrDefault(t => t.Id == p.ExportTemplateId);
+        var template = ExportTemplates.Load(LibraryPaths.ExportTemplates).FirstOrDefault(t => t.Id == p.ExportTemplateId && t.Workflow == p.Workflow);
         if (p.ExportFolder.Length == 0 || template == null) { await ExportAsync(); return; }
         await RunExportAsync(template, p.ExportFolder);
     }

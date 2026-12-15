@@ -5,7 +5,8 @@ using SPainter.Core.Parameters;
 
 namespace SPainter.Application.Painting;
 
-public enum PaintTool { Navigate, Paint, Erase, Fill, Picker }
+public enum PaintTool { Navigate, Paint, Erase, Fill, Picker, Object, Particles, Clone, Smudge }
+public enum ParticleKind { Spray, Rain, Drips, Sparks }
 public enum FillMode { Part, Triangle, Island, TextureSet }
 public enum SymmetryAxis { None, X, Y, Z }
 
@@ -37,6 +38,8 @@ public sealed record BrushSettings
     public string Color { get; init; } = "#B0B0B0";
     public float Roughness { get; init; } = 0.5f;
     public float Metallic { get; init; }
+    /// <summary>Specular color (sRGB), used instead of metallic in specular projects.</summary>
+    public string Specular { get; init; } = "#383838";
     public float Height { get; init; }
     public string Emission { get; init; } = "#000000";
     public bool UseColor { get; init; } = true;
@@ -47,6 +50,7 @@ public sealed record BrushSettings
 
     public ColorRgba ColorLinear => ColorRgba.FromSrgbHex(Color);
     public ColorRgba EmissionLinear => ColorRgba.FromSrgbHex(Emission);
+    public ColorRgba SpecularLinear => ColorRgba.FromSrgbHex(Specular);
 
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase, Converters = { new JsonStringEnumConverter() } };
 
@@ -58,7 +62,6 @@ public sealed record BrushSettings
         new() { Name = "Splatter", Alpha = "Splatter", Size = 80, Flow = 0.8f, AngleJitter = 1f, SizeJitter = 0.4f, Spacing = 0.5f },
         new() { Name = "Grunge", Alpha = "Grunge", Size = 120, Flow = 0.5f, AngleJitter = 1f, Spacing = 0.35f },
         new() { Name = "Scratches", Alpha = "Scratches", Size = 90, Flow = 0.9f, AngleJitter = 1f, Spacing = 0.6f },
-        new() { Name = "Height Brush", UseColor = false, UseRoughness = false, UseMetallic = false, UseHeight = true, Height = 0.6f, Hardness = 0.3f },
     ];
 
     /// <summary>Built-in presets plus *.json in the Brushes folder (user wins on equal names).</summary>

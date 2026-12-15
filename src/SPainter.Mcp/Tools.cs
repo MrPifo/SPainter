@@ -108,7 +108,7 @@ public sealed class ProjectTools(IAppBridge app) : ToolBase(app)
     }.ToJsonString(Json));
 
     [McpServerTool(Name = "project_state", ReadOnly = true), Description("The open project: file, mesh and parts, texture sets with the full layer tree (ids, parameters, masks), selection, undo state.")]
-    public Task<string> State() => Read(s => new JsonObject
+    public Task<string> State([Description("Only the layers of this texture set (shorter answer).")] string? set = null) => Read(s => new JsonObject
     {
         ["file"] = s.FilePath, ["unsaved"] = s.IsDirty,
         ["mesh"] = new JsonObject
@@ -117,21 +117,29 @@ public sealed class ProjectTools(IAppBridge app) : ToolBase(app)
             ["triangles"] = s.Project.Mesh.Model.Parts.Sum(p => p.Indices.Length / 3),
             ["parts"] = new JsonArray([.. s.Project.Mesh.Parts.Select(p => (JsonNode)new JsonObject { ["name"] = p.Name, ["visible"] = p.Visible })]),
         },
-        ["textureSets"] = new JsonArray([.. s.Project.ActiveSets.Select(t => (JsonNode)new JsonObject
+        ["textureSets"] = new JsonArray([.. s.Project.ActiveSets.Where(t => set == null || t == SetByName(s, set)).Select(t => (JsonNode)new JsonObject
         {
             ["name"] = t.Name, ["resolution"] = t.Resolution, ["active"] = t == s.ActiveTextureSet,
             ["layers"] = new JsonArray([.. Enumerable.Reverse(t.Stack.Layers).Select(l => (JsonNode)LayerJson(l))]),
         })]),
         ["layerOrder"] = "Layers are listed top first, like the Layers panel.",
+        ["workflow"] = s.Project.Workflow.ToString(),
         ["selectedLayer"] = s.ActiveLayer?.Id.Short,
         ["undo"] = s.Bus.UndoLabel, ["redo"] = s.Bus.RedoLabel,
         ["export"] = new JsonObject { ["folder"] = s.Project.ExportFolder, ["template"] = s.Project.ExportTemplateId },
     });
 
-    [McpServerTool(Name = "project_new"), Description("Starts a new project on the default preview mesh. Unsaved changes are lost unless saved first.")]
-    public Task<string> New() => App.OnUi(() =>
+    [McpServerTool(Name = "project_set_workflow"), Description("Switches the open project between the Metallic and the Specular material workflow. Layer values are converted; one undo step.")]
+    public Task<string> SetWorkflow(MaterialWorkflow workflow) => App.OnUi(() =>
     {
-        App.ReplaceSession(EditorSession.CreateDefault());
+        WorkflowCommands.Switch(App.Session.Bus, workflow, CommandOrigin.Mcp);
+        return $"Workflow: {App.Session.Project.Workflow}";
+    });
+
+    [McpServerTool(Name = "project_new"), Description("Starts a new project on the default preview mesh. Unsaved changes are lost unless saved first.")]
+    public Task<string> New([Description("Material workflow: Metallic (base color + metallic) or Specular (albedo + specular color).")] MaterialWorkflow workflow = MaterialWorkflow.Metallic) => App.OnUi(() =>
+    {
+        App.ReplaceSession(EditorSession.CreateDefault(workflow: workflow));
         return "New project on the default preview mesh.";
     });
 
@@ -437,6 +445,7 @@ public sealed class ExportTools(IAppBridge app) : ToolBase(app)
         var id = template ?? s.Project.ExportTemplateId;
         var t = ExportTemplates.Load(LibraryPaths.ExportTemplates).FirstOrDefault(x => x.Id == id)
                 ?? throw new McpException($"Unknown template '{id}'. Use: {string.Join(", ", ExportTemplates.Load(LibraryPaths.ExportTemplates).Select(x => x.Id))}.");
+        if (t.Workflow != s.Project.Workflow) throw new McpException($"Template '{id}' is for the {t.Workflow} workflow, the project follows {s.Project.Workflow}.");
         var target = folder ?? s.Project.ExportFolder;
         if (string.IsNullOrWhiteSpace(target) || !Path.IsPathFullyQualified(target)) throw new McpException("Pass a full folder path (the project has no export folder yet).");
         using (s.Bus.BeginGroup("MCP: Export Settings"))
@@ -460,15 +469,145 @@ public sealed class PaintTools(IAppBridge app) : ToolBase(app)
     public Task<string> Set(string changes) => App.OnUi(() => { App.SetBrush(changes); return App.BrushJson(); });
 
     [McpServerTool(Name = "paint_stroke"), Description("Paints a stroke on the selected paint layer or paint mask (select one with layer_select or add a paint layer with layer_add type 'paint'). Points are viewport coordinates 0..1 from the top-left, as seen in viewport_screenshot. One undo step.")]
-    public Task<string> Stroke([Description("JSON array of [x, y] or [x, y, pressure], e.g. [[0.4,0.5],[0.5,0.5],[0.6,0.45]]")] string points, bool erase = false) => App.OnUi(() =>
+    public Task<string> Stroke(
+        [Description("JSON array of [x, y] or [x, y, pressure], e.g. [[0.4,0.5],[0.5,0.5]]. Several strokes: an array of such arrays (one undo step).")] string points,
+        bool erase = false,
+        [Description("Brush changes for this and later strokes (partial JSON like brush_set).")] string? brush = null,
+        [Description("true = points are UV coordinates (v up) of the active texture set; brush size = diameter in texels of a 1K map.")] bool uv = false) => App.OnUi(() =>
     {
         var arr = JsonNode.Parse(points) as JsonArray ?? throw new McpException("Expected a JSON array of points.");
-        var list = arr.OfType<JsonArray>().Select(p => ((float)(double)p[0]!, (float)(double)p[1]!, p.Count > 2 ? (float)(double)p[2]! : 1f)).ToList();
-        return App.PaintStroke(list, erase);
+        if (brush != null) App.SetBrush(brush);
+        var strokes = arr.Count > 0 && arr[0] is JsonArray first && first.Count > 0 && first[0] is JsonArray ? arr.OfType<JsonArray>().ToList() : [arr];
+        using var group = App.Session.Bus.BeginGroup("MCP: Paint Strokes");
+        var result = "";
+        foreach (var stroke in strokes)
+            {
+            List<(float, float, float)> line = [.. stroke.OfType<JsonArray>().Select(p => ((float)(double)p[0]!, (float)(double)p[1]!, p.Count > 2 ? (float)(double)p[2]! : 1f))];
+            result = uv ? App.PaintUvStroke(line, erase) : App.PaintStroke(line, erase);
+        }
+        return strokes.Count > 1 ? $"{strokes.Count} strokes. {result}" : result;
     });
+
+    [McpServerTool(Name = "paint_particles"), Description("Particle brush on the selected paint layer or mask: bursts at viewport points that run down the surface and leave trails. Brush size = burst area, brush color/material = what they leave. Set particles (Spray, Rain, Drips, Sparks), particleAmount, particleGravity, particleLength with brush.")]
+    public Task<string> Particles([Description("JSON array of [x, y] points")] string points, [Description("Brush changes (partial JSON like brush_set), e.g. {\"particles\":\"Drips\",\"color\":\"#5A2A10\"}")] string? brush = null) => App.OnUi(() =>
+    {
+        var arr = JsonNode.Parse(points) as JsonArray ?? throw new McpException("Expected a JSON array of points.");
+        if (brush != null) App.SetBrush(brush);
+        return App.Spray([.. arr.OfType<JsonArray>().Select(p => ((float)(double)p[0]!, (float)(double)p[1]!))]);
+    });
+
+    [McpServerTool(Name = "paint_clone"), Description("Copies color, roughness and metallic from around one viewport point along a stroke (like Ctrl+click and paint with the clone tool). Needs a selected paint layer.")]
+    public Task<string> Clone([Description("[x, y] to copy from")] string from, [Description("JSON array of [x, y] points to paint")] string points) => App.OnUi(() =>
+    {
+        var f = JsonNode.Parse(from) as JsonArray ?? throw new McpException("Expected [x, y].");
+        var arr = JsonNode.Parse(points) as JsonArray ?? throw new McpException("Expected a JSON array of points.");
+        return App.CloneStroke((float)(double)f[0]!, (float)(double)f[1]!, [.. arr.OfType<JsonArray>().Select(p => ((float)(double)p[0]!, (float)(double)p[1]!, 1f))]);
+    });
+
+    [McpServerTool(Name = "paint_smudge"), Description("Pulls the paint of the selected paint layer or mask along a stroke (smear).")]
+    public Task<string> Smudge([Description("JSON array of [x, y] viewport points")] string points) => App.OnUi(() =>
+    {
+        var arr = JsonNode.Parse(points) as JsonArray ?? throw new McpException("Expected a JSON array of points.");
+        return App.SmudgeStroke([.. arr.OfType<JsonArray>().Select(p => ((float)(double)p[0]!, (float)(double)p[1]!, 1f))]);
+    });
+
+    [McpServerTool(Name = "paint_stencil"), Description("Image fixed on the screen that later paint_stroke calls reveal. Position and height are in half viewport heights from the center (y up). Empty path removes it.")]
+    public Task<string> Stencil(string path, float size = 0.5f, float x = 0, float y = 0) => App.OnUi(() => { App.SetStencil(path, size, x, y); return path.Length == 0 ? "Stencil removed." : "Stencil set."; });
 
     [McpServerTool(Name = "paint_fill"), Description("Polygon fill at a viewport point (0..1) with the brush material. The brush fill mode decides the scope: Part, Island, Triangle or TextureSet.")]
     public Task<string> Fill(float x, float y) => App.OnUi(() => App.PaintFill(x, y));
+}
+
+[McpServerToolType]
+public sealed class ObjectTools(IAppBridge app) : ToolBase(app)
+{
+    [McpServerTool(Name = "object_add"), Description("Places an editable shape, decal or path on the model. Shapes: Rectangle, Circle, Polygon, Star, Ring, Line, Arrow, Image, Path. Points are viewport coordinates 0..1 (see viewport_screenshot); several points make several copies, or the corners of a Path. Without layerId every object gets a layer of its own.")]
+    public Task<string> Add(
+        [Description("JSON array of [x, y] viewport points")] string points,
+        [Description("{\"name\":\"Rivet\",\"parameters\":{\"shape\":\"Circle\",\"size\":0.02,\"height\":0.4,\"metallic\":1,\"color\":\"#C0C0C0\"}}. Instead of a shape: {\"text\":\"07\"} or {\"decal\":\"Hardware / Rivet\"} (see decal_list). Parameters also: stretch, rotation, sides, round, inner, width, spacing, fill, outline, outlineColor, roughness, bevel, image, normalMap, mirror (None/X/Y/Z).")] string obj,
+        [Description("Object layer id. Default: the selected or topmost object layer of the hit set, or a new one.")] string? layerId = null) => Change("Add Object", s =>
+    {
+        var arr = JsonNode.Parse(points) as JsonArray ?? throw new McpException("Expected a JSON array of points.");
+        var hits = arr.OfType<JsonArray>().Select(p => App.PickSurface((float)(double)p[0]!, (float)(double)p[1]!)).ToList();
+        if (hits.Count == 0 || hits.Any(h => h == null)) throw new McpException("A point does not hit the model (3D view).");
+        var spec = Obj(obj);
+        if ((string?)spec["decal"] is { } key)
+        {
+            var decal = DecalLibrary.All().FirstOrDefault(d => d.Key.Equals(key, StringComparison.OrdinalIgnoreCase) || d.Name.Equals(key, StringComparison.OrdinalIgnoreCase))
+                ?? throw new McpException($"No decal '{key}'. Decals: {string.Join(", ", DecalLibrary.All().Select(d => d.Key))}.");
+            var overrides = spec["parameters"] as JsonObject;
+            var values = StackSpec.ObjectSpec(DecalLibrary.Create(decal, Placement.At(default, System.Numerics.Vector3.UnitY)))["parameters"]!.AsObject();
+            foreach (var (id, value) in overrides ?? []) values[id] = value?.DeepClone();
+            spec = new JsonObject { ["name"] = decal.Name, ["parameters"] = values.DeepClone() };
+        }
+        if ((string?)spec["text"] is { } text)
+        {
+            var (file, stretch) = App.RenderText(text);
+            var values = spec["parameters"] as JsonObject ?? [];
+            spec["parameters"] = values;
+            values["shape"] = SurfaceObject.Image; values["image"] = file; values["stretch"] = stretch;
+            spec["name"] ??= text;
+        }
+        var set = SetByName(s, hits[0]!.Value.Set);
+        var target = layerId != null ? Find<ObjectLayer>(s, layerId, "object layer") : null;
+        var path = (string?)spec["parameters"]?["shape"] == SurfaceObject.Path;
+        var placements = path
+            ? [new Placement(hits[0]!.Value.Position, hits[0]!.Value.Normal, [.. hits.Select(h => new PathPoint(h!.Value.Position, h.Value.Normal))])]
+            : hits.Select(h => Placement.At(h!.Value.Position, h.Value.Normal)).ToList();
+        // Without a layer every object gets one of its own.
+        var added = placements.Select(at =>
+        {
+            var layer = target;
+            if (layer == null)
+            {
+                layer = ObjectLayer.Create((string?)spec["name"] ?? (string?)spec["parameters"]?["shape"] ?? SurfaceObject.Circle);
+                s.Bus.Execute(new AddLayerCommand(set.Stack, layer), CommandOrigin.Mcp);
+            }
+            return StackSpec.AddObject(s.Bus, layer, spec, CommandOrigin.Mcp, at);
+        }).ToList();
+        return new JsonObject { ["layer"] = ((ObjectLayer)added[^1].Parent!).Id.Short, ["set"] = set.Name, ["objects"] = new JsonArray([.. added.Select(o => (JsonNode)o.Id.Short)]) };
+    });
+
+    [McpServerTool(Name = "object_set"), Description("Changes parameters of an object (partial JSON, see object_add). With a point it also moves the object there.")]
+    public Task<string> Set(string objectId, [Description("Parameters as JSON, e.g. {\"size\":0.05,\"rotation\":45}")] string? changes = null,
+        [Description("[x, y] viewport point to move to")] string? moveTo = null) => Change("Set Object", s =>
+    {
+        var o = Find<SurfaceObject>(s, objectId, "object");
+        if (changes != null) StackSpec.SetParameters(s.Bus, o, Obj(changes), CommandOrigin.Mcp);
+        if (moveTo != null)
+        {
+            var p = JsonNode.Parse(moveTo) as JsonArray ?? throw new McpException("Expected [x, y].");
+            var hit = App.PickSurface((float)(double)p[0]!, (float)(double)p[1]!) ?? throw new McpException("The point does not hit the model.");
+            s.Bus.Execute(LayerCommands.SetPlacement(o, o.Placement with { Position = hit.Position, Normal = hit.Normal }), CommandOrigin.Mcp);
+        }
+        return StackSpec.ObjectSpec(o);
+    });
+
+    [McpServerTool(Name = "decal_list", ReadOnly = true), Description("Decal sets (built in and saved ones).")]
+    public Task<string> Decals() => Task.FromResult(new JsonArray([.. DecalLibrary.All().Select(d => (JsonNode)d.Key)]).ToJsonString(Json));
+
+    [McpServerTool(Name = "decal_save"), Description("Saves an object (with its images) as a decal in a set.")]
+    public Task<string> SaveDecal(string objectId, string set, string? name = null) => App.OnUi(() =>
+    {
+        var o = Find<SurfaceObject>(App.Session, objectId, "object");
+        return DecalLibrary.Save(o, set, name ?? o.Name);
+    });
+
+    [McpServerTool(Name = "object_remove"), Description("Removes an object from its layer.")]
+    public Task<string> Remove(string objectId) => Change("Remove Object", s =>
+    {
+        var o = Find<SurfaceObject>(s, objectId, "object");
+        s.Bus.Execute(new RemoveObjectCommand(o), CommandOrigin.Mcp);
+        return new JsonObject { ["removed"] = o.Name };
+    });
+
+    [McpServerTool(Name = "layer_apply"), Description("Turns an object layer into a paint layer (same pixels, opacity, blend, masks), so it can be painted over. Undo brings the objects back.")]
+    public Task<string> Apply(string layerId) => App.OnUi(() =>
+    {
+        var layer = Find<ObjectLayer>(App.Session, layerId, "object layer");
+        var paint = App.ApplyObjects(layer) ?? throw new McpException("The viewport is not ready yet.");
+        return new JsonObject { ["paintLayer"] = paint.Id.Short, ["name"] = paint.Name }.ToJsonString(Json);
+    });
 }
 
 [McpServerToolType]

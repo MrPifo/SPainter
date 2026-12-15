@@ -53,6 +53,7 @@ public static class Thumbnails
         var sb = new StringBuilder(item.Key);
         foreach (var f in new[] { item.Source, item.PreviewImage }.Where(f => f != null && File.Exists(f))) sb.Append(File.GetLastWriteTimeUtc(f!).Ticks);
         if (item.Kind == LibraryKind.SmartMaterial) sb.Append(SpecJson(item));
+        if (item.Kind == LibraryKind.Decal) sb.Append(Decal(item)?.Spec.ToJsonString());
         return Convert.ToHexString(XxHash3.Hash(Encoding.UTF8.GetBytes(sb.ToString())))[..16];
     }
 
@@ -63,6 +64,7 @@ public static class Thumbnails
     /// <summary>Layers of a smart material item (built-in or file).</summary>
     static byte[]? Make(LibraryItem item) => item.Kind switch
     {
+        LibraryKind.Decal => Decal(item) is { } decal ? DecalPreview(decal) : null,
         LibraryKind.Alpha => Gray(BrushAlphas.Load(item.Name), BrushAlphas.Size),
         LibraryKind.Brush => Gray(BrushAlphas.Load(BrushSettings.LoadPresets().FirstOrDefault(b => b.Name == item.Name)?.Alpha ?? "") ?? RoundAlpha(), BrushAlphas.Size),
         LibraryKind.Hdri => Hdri(item.Source),
@@ -70,6 +72,18 @@ public static class Thumbnails
         LibraryKind.Material when item.PreviewImage == null && File.Exists(item.Source) => JsonNode.Parse(File.ReadAllText(item.Source))?["layer"] is JsonObject l ? Preview([l.DeepClone()]) : null,
         _ => item.PreviewImage != null && File.Exists(item.PreviewImage) ? ImageFile.ResizeSquare(ImageFile.LoadRgba(item.PreviewImage), Size).Pixels : null,
     };
+
+    static DecalLibrary.Decal? Decal(LibraryItem item) => DecalLibrary.All().FirstOrDefault(d => d.Key == item.Source);
+    /// <summary>The decal large on the front of the preview sphere.</summary>
+    static byte[]? DecalPreview(DecalLibrary.Decal decal)
+    {
+        var front = System.Numerics.Vector3.Normalize(new(0.46f, 0.3f, 0.84f)); // towards the preview camera
+        var spec = StackSpec.ObjectSpec(DecalLibrary.Create(decal, Placement.At(front * MaterialPreview.Radius, front)));
+        spec["parameters"]!["shape"] = decal.Spec["parameters"]!["shape"]?.DeepClone();
+        spec["parameters"]!["size"] = 0.3;
+        return Preview([new JsonObject { ["type"] = "fill", ["parameters"] = new JsonObject { ["baseColor"] = "#6A6E74", ["roughness"] = 0.55 } },
+            new JsonObject { ["type"] = "object", ["objects"] = new JsonArray { spec } }]);
+    }
 
     static byte[] RoundAlpha()
     {
@@ -131,6 +145,7 @@ sealed class MaterialPreview(GpuContext gpu)
     readonly ViewportRenderer _renderer = new(gpu.Device, gpu.Shaders, AppServices.Log<MaterialPreview>());
     readonly Project _project = Project.CreateDefault(SPainter.Core.Geometry.ModelData.Sphere());
     CommandBus? _bus;
+    public static float Radius { get; } = SPainter.Core.Geometry.ModelData.Sphere().Bounds() is var (min, max) ? (max.X - min.X) / 2 : 1;
 
     public byte[] Render(JsonArray layers)
     {

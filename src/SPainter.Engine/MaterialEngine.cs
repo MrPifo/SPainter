@@ -27,6 +27,8 @@ public sealed class SetMaps : IDisposable
     public GpuTexture Material { get; }   // RGBA16F roughness, metallic, specular, ao
     public GpuTexture Height { get; }     // R32F -1..1
     public GpuTexture Emission { get; }   // RGBA16F linear
+    public GpuTexture Specular { get; }   // RGBA16F linear specular color; 1x1 and unused in metallic projects
+    public bool HasSpecular { get; }
     public GpuTexture FinalNormal { get; } // RGBA16F tangent-space normal (OpenGL, -1..1)
     public GpuTexture Nearest { get; }    // R32_UINT packed x|y<<16 of the nearest covered texel (export dilation)
     public GpuTexture Ids { get; }        // R32_UINT (part+1)<<24 | triangle, 0 = empty (fill tool)
@@ -47,12 +49,16 @@ public sealed class SetMaps : IDisposable
     internal int ShaderStamp = -1;
     /// <summary>Set while painting: the pixels changed but no document version did yet.</summary>
     internal bool ForceComposite;
+    /// <summary>Tiles painted since the last composite: only they are computed again.</summary>
+    internal readonly HashSet<(int X, int Y)> DirtyTiles = [];
     /// <summary>Contrast factor applied to the curvature bake (1 = raw).</summary>
     public float CurvatureGain { get; internal set; } = 1;
 
-    internal SetMaps(GpuDevice gpu, int size, string name)
+    internal SetMaps(GpuDevice gpu, int size, string name, bool specular)
     {
         Size = size;
+        HasSpecular = specular;
+        Specular = new(gpu, Format.R16G16B16A16_Float, specular ? size : 1, name + " Specular", mips: specular);
         Position = new(gpu, Format.R32G32B32A32_Float, size, name + " Position");
         Normal = new(gpu, Format.R16G16B16A16_Float, size, name + " Normal");
         Bake = new(gpu, Format.R16G16_Float, size, name + " AO+Curvature", mips: true);
@@ -71,11 +77,11 @@ public sealed class SetMaps : IDisposable
         Bent = new(gpu, Format.R16G16B16A16_Float, size, name + " Bent Normal");
     }
 
-    public MaterialMaps Maps => new(Color.Srv, Material.Srv, FinalNormal.Srv, Emission.Srv, Height.Srv, Bake.Srv, Thickness.Srv, IdMap.Srv, Bent.Srv, BakedNormal.Srv);
+    public MaterialMaps Maps => new(Color.Srv, Material.Srv, FinalNormal.Srv, Emission.Srv, Height.Srv, Bake.Srv, Thickness.Srv, IdMap.Srv, Bent.Srv, BakedNormal.Srv, HasSpecular ? Specular.Srv : MaterialMaps.None);
 
     public void Dispose()
     {
-        foreach (var t in new[] { Position, Normal, Bake, Color, Material, Height, Emission, FinalNormal, Nearest, Ids, Tangent, BakedNormal, Thickness, IdMap, Coverage, Bent }) t.Dispose();
+        foreach (var t in new[] { Position, Normal, Bake, Color, Material, Height, Emission, FinalNormal, Nearest, Ids, Tangent, BakedNormal, Thickness, IdMap, Coverage, Bent, Specular }) t.Dispose();
     }
 }
 
@@ -93,7 +99,7 @@ public sealed unsafe partial class MaterialEngine : IDisposable
     readonly Dictionary<TextureSet, SetMaps> _sets = [];
     readonly Dictionary<int, GpuTexture[]> _maskPool = [];
     ID3D12RootSignature? _rs;
-    ID3D12PipelineState? _raster, _dilate, _ray, _clear, _mask, _layer, _final, _gain, _jfaInit, _jfaStep, _pack, _paintLayer, _pick, _dabs, _fill, _resample, _clearPaint, _bakeHigh, _anchor, _ground, _coverage, _mipDown, _denoise2, _denoise1;
+    ID3D12PipelineState? _raster, _dilate, _ray, _clear, _mask, _layer, _final, _gain, _jfaInit, _jfaStep, _pack, _paintLayer, _object, _objectPaint, _adjust, _pick, _dabs, _fill, _resample, _clearPaint, _bakeHigh, _anchor, _ground, _coverage, _mipDown, _denoise2, _denoise1;
     int _stamp = -1;
     GpuModel? _model;
     RayScene? _scene;
@@ -147,6 +153,12 @@ public sealed unsafe partial class MaterialEngine : IDisposable
             Composite(set, maps);
             maps.CompositedSignature = signature;
             maps.ForceComposite = false;
+            maps.DirtyTiles.Clear();
+        }
+        else if (maps.DirtyTiles.Count > 0)
+        {
+            Composite(set, maps, NeedsNeighbours(set, set.Stack) ? null : Regions(maps.Size, maps.DirtyTiles));
+            maps.DirtyTiles.Clear();
         }
         return maps;
     }
@@ -157,10 +169,11 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         BuildPipelines();
         var size = SizeOf(set);
         SetMaps? old = null;
-        if (!_sets.TryGetValue(set, out var maps) || maps.Size != size)
+        var specular = IsSpecular(set);
+        if (!_sets.TryGetValue(set, out var maps) || maps.Size != size || maps.HasSpecular != specular)
         {
             if (maps != null) { _gpu.Queue.Flush(); CancelBake(); old = maps; }
-            maps = _sets[set] = new SetMaps(_gpu, size, set.Name) { Resolution = set.Resolution };
+            maps = _sets[set] = new SetMaps(_gpu, size, set.Name, specular) { Resolution = set.Resolution };
         }
         var model = maps.StructKey != StructKey();
         if (model || maps.ShaderStamp != _stamp)
@@ -195,6 +208,7 @@ public sealed unsafe partial class MaterialEngine : IDisposable
     {
         var sizes = _sets.Values.Select(m => m.Size).ToHashSet();
         foreach (var size in _maskPool.Keys.Where(s => !sizes.Contains(s)).ToList()) { foreach (var t in _maskPool[size]) t.Dispose(); _maskPool.Remove(size); }
+        TrimAdjust(sizes);
         foreach (var key in _anchors.Keys.Where(k => !sizes.Contains(k.Item1)).ToList()) { _anchors[key].Dispose(); _anchors.Remove(key); }
         foreach (var size in _normalScratch.Keys.Where(s => !sizes.Contains(s)).ToList()) { _normalScratch[size].Dispose(); _normalScratch.Remove(size); }
     }
@@ -207,10 +221,14 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         void Add(Layer l)
         {
             sig = sig * 17 + l.Id.GetHashCode() + l.Version + l.Masks.Count + (l.IsAnchor ? 3 : 0);
+            if (l is ObjectLayer ol)
+                foreach (var o in ol.Objects) sig = sig * 19 + o.Id.GetHashCode() + o.Version;
             foreach (var m in l.Masks)
             {
                 sig = sig * 13 + m.Id.GetHashCode() + m.Version;
                 if (m.Breakup is { } b) sig = sig * 11 + b.Id.GetHashCode() + b.Version;
+                if (m.LinkOf != null && MaskLinks.Source(m) is var original && original != m)
+                    sig = sig * 23 + original.Version + (original.Breakup?.Version ?? 0);
             }
             // The whole source tree counts: a change anywhere in it changes what the instance shows.
             if (l is InstanceLayer inst && FindLayer(set, inst.SourceId) is { } src && expanded.Add(src)) { Add(src); expanded.Remove(src); }
@@ -231,7 +249,7 @@ public sealed unsafe partial class MaterialEngine : IDisposable
     {
         var bakeVs = _shaders.Get("bake.hlsl", "VSRaster", DxcShaderStage.Vertex);
         var bakePs = _shaders.Get("bake.hlsl", "PSRaster", DxcShaderStage.Pixel);
-        var cs = new[] { ("bake.hlsl", "CSDilate"), ("bake.hlsl", "CSRayBake"), ("composite.hlsl", "CSClear"), ("composite.hlsl", "CSMaskOp"), ("composite.hlsl", "CSPreviewPlane"), ("composite.hlsl", "CSLayerFill"), ("composite.hlsl", "CSFinalize"), ("bake.hlsl", "CSCurvatureGain"), ("export.hlsl", "CSJfaInit"), ("export.hlsl", "CSJfaStep"), ("export.hlsl", "CSPack"), ("composite.hlsl", "CSLayerPaint"), ("paint.hlsl", "CSPick"), ("paint.hlsl", "CSDabs"), ("paint.hlsl", "CSFill"), ("paint.hlsl", "CSResample"), ("paint.hlsl", "CSClearPaint"), ("bake_high.hlsl", "CSBakeHigh"), ("composite.hlsl", "CSAnchor"), ("ground.hlsl", "CSGroundShadow"), ("mips.hlsl", "CSCoverage"), ("mips.hlsl", "CSMipDown"), ("bake.hlsl", "CSDenoise2"), ("bake.hlsl", "CSDenoise1") }
+        var cs = new[] { ("bake.hlsl", "CSDilate"), ("bake.hlsl", "CSRayBake"), ("composite.hlsl", "CSClear"), ("composite.hlsl", "CSMaskOp"), ("composite.hlsl", "CSPreviewPlane"), ("composite.hlsl", "CSLayerFill"), ("composite.hlsl", "CSFinalize"), ("bake.hlsl", "CSCurvatureGain"), ("export.hlsl", "CSJfaInit"), ("export.hlsl", "CSJfaStep"), ("export.hlsl", "CSPack"), ("composite.hlsl", "CSLayerPaint"), ("objects.hlsl", "CSObject"), ("objects.hlsl", "CSObjectPaint"), ("adjust.hlsl", "CSAdjust"), ("paint.hlsl", "CSPick"), ("paint.hlsl", "CSDabs"), ("paint.hlsl", "CSFill"), ("paint.hlsl", "CSResample"), ("paint.hlsl", "CSClearPaint"), ("bake_high.hlsl", "CSBakeHigh"), ("composite.hlsl", "CSAnchor"), ("ground.hlsl", "CSGroundShadow"), ("mips.hlsl", "CSCoverage"), ("mips.hlsl", "CSMipDown"), ("bake.hlsl", "CSDenoise2"), ("bake.hlsl", "CSDenoise1") }
             .Select(e => _shaders.Get(e.Item1, e.Item2, DxcShaderStage.Compute)).ToArray();
         var stamp = bakeVs.Version + bakePs.Version + cs.Sum(c => c.Version) + MaskShaderReloads();
         if (stamp == _stamp) return;
@@ -242,7 +260,7 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         _raster = RasterPso(bakeVs.Bytecode, bakePs.Bytecode);
         ID3D12PipelineState C(ShaderProgram p) => _gpu.Device.CreateComputePipelineState<ID3D12PipelineState>(new ComputePipelineStateDescription { RootSignature = _rs, ComputeShader = p.Bytecode });
         _dilate = C(cs[0]); _ray = C(cs[1]); _clear = C(cs[2]); _mask = C(cs[3]); _previewPlane = C(cs[4]); _layer = C(cs[5]); _final = C(cs[6]); _gain = C(cs[7]); _jfaInit = C(cs[8]); _jfaStep = C(cs[9]); _pack = C(cs[10]);
-        _paintLayer = C(cs[11]); _pick = C(cs[12]); _dabs = C(cs[13]); _fill = C(cs[14]); _resample = C(cs[15]); _clearPaint = C(cs[16]); _bakeHigh = C(cs[17]); _anchor = C(cs[18]); _ground = C(cs[19]); _coverage = C(cs[20]); _mipDown = C(cs[21]); _denoise2 = C(cs[22]); _denoise1 = C(cs[23]); _groundInfo = null;
+        _paintLayer = C(cs[11]); _object = C(cs[12]); _objectPaint = C(cs[13]); _adjust = C(cs[14]); _pick = C(cs[15]); _dabs = C(cs[16]); _fill = C(cs[17]); _resample = C(cs[18]); _clearPaint = C(cs[19]); _bakeHigh = C(cs[20]); _anchor = C(cs[21]); _ground = C(cs[22]); _coverage = C(cs[23]); _mipDown = C(cs[24]); _denoise2 = C(cs[25]); _denoise1 = C(cs[26]); _groundInfo = null;
         _stamp = stamp;
     }
 
@@ -265,7 +283,7 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         return sb.ToString();
     }
 
-    ID3D12PipelineState?[] AllPipelines => [_raster, _dilate, _ray, _clear, _mask, _previewPlane, _layer, _final, _gain, _jfaInit, _jfaStep, _pack, _paintLayer, _pick, _dabs, _fill, _resample, _clearPaint, _bakeHigh, _anchor, _ground, _coverage, _mipDown, _denoise2, _denoise1];
+    ID3D12PipelineState?[] AllPipelines => [_raster, _dilate, _ray, _clear, _mask, _previewPlane, _layer, _final, _gain, _jfaInit, _jfaStep, _pack, _paintLayer, _object, _objectPaint, _adjust, _pick, _dabs, _fill, _resample, _clearPaint, _bakeHigh, _anchor, _ground, _coverage, _mipDown, _denoise2, _denoise1];
 
     ID3D12PipelineState RasterPso(byte[] vs, byte[] ps)
     {
@@ -316,7 +334,7 @@ public sealed unsafe partial class MaterialEngine : IDisposable
             Upload.OneShot(_gpu, list =>
             {
                 list.SetGraphicsRootSignature(_rs);
-                list.SetComputeRootSignature(_rs);
+                Bind(list);
                 list.ClearRenderTargetView(rtv0, new Color4(0, 0, 0, 0));
                 list.ClearRenderTargetView(rtv1, new Color4(0, 0, 0, 0));
                 maps.Ids.To(list, ResourceStates.RenderTarget);
@@ -384,7 +402,7 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         var flags = (Bake.AoUniform ? 1u : 0u) | (Bake.IgnoreBackfaces ? 2u : 0u);
         Upload.OneShot(_gpu, list =>
         {
-            list.SetComputeRootSignature(_rs);
+            Bind(list);
             foreach (var t in new[] { maps.BakedNormal, maps.Bake, maps.Thickness, maps.IdMap, maps.Bent }) t.ToUav(list);
             list.SetPipelineState(_bakeHigh);
             var k = stackalloc uint[24];
@@ -414,7 +432,7 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         var sigma = BitConverter.SingleToUInt32Bits(diag * 0.003f);
         Upload.OneShot(_gpu, list =>
         {
-            list.SetComputeRootSignature(_rs);
+            Bind(list);
             void Blur(GpuTexture from, GpuTexture to)
             {
                 from.ToSrv(list); to.ToUav(list);
@@ -433,7 +451,7 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         using var temp = new GpuTexture(_gpu, Format.R32_UInt, size, "JFA temp");
         Upload.OneShot(_gpu, list =>
         {
-            list.SetComputeRootSignature(_rs);
+            Bind(list);
             var a = maps.Nearest; var b = temp;
             var steps = new List<int>();
             for (var step = size / 2; step >= 1; step /= 2) steps.Add(step);
@@ -462,11 +480,11 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         using var target = new GpuTexture(_gpu, format, maps.Size, "Export pack");
         Upload.OneShot(_gpu, list =>
         {
-            list.SetComputeRootSignature(_rs);
+            Bind(list);
             target.ToUav(list);
             list.SetPipelineState(_pack);
             Dispatch(list, maps.Size, maps.Color.Srv, maps.Material.Srv, maps.Height.Srv, maps.Emission.Srv, maps.FinalNormal.Srv, maps.Bake.Srv, maps.Nearest.Srv,
-                target.Uav, (uint)maps.Size, sources.Packed, (srgb ? 1u : 0) | (directXNormal ? 2u : 0), maps.Thickness.Srv, maps.IdMap.Srv, 0, 0, 0);
+                target.Uav, (uint)maps.Size, sources.Packed, (srgb ? 1u : 0) | (directXNormal ? 2u : 0), maps.Thickness.Srv, maps.IdMap.Srv, maps.HasSpecular ? maps.Specular.Srv : NoTexture, 0, 0);
             target.ToSrv(list);
         });
         return Readback.Texture(_gpu, target, sixteenBit ? 8 : 4);
@@ -494,7 +512,7 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         maps.CurvatureGain = gain;
         Upload.OneShot(_gpu, list =>
         {
-            list.SetComputeRootSignature(_rs);
+            Bind(list);
             maps.Bake.ToUav(list);
             list.SetPipelineState(_gain);
             var k = new uint[12];
@@ -504,10 +522,10 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         });
     }
 
-    static void Dispatch(ID3D12GraphicsCommandList4 list, int size, params uint[] constants)
+    void Dispatch(ID3D12GraphicsCommandList4 list, int size, params uint[] constants)
     {
         fixed (uint* k = constants) list.SetComputeRoot32BitConstants(0, (uint)constants.Length, k, 0);
-        list.Dispatch((uint)(size + 7) / 8, (uint)(size + 7) / 8, 1);
+        Groups(list, size);
     }
 
     // ---------- Compositing ----------
@@ -526,6 +544,8 @@ public sealed unsafe partial class MaterialEngine : IDisposable
     {
         public readonly ID3D12GraphicsCommandList4 List = list;
         public readonly SetMaps Maps = maps;
+        /// <summary>Target of the specular color, NoTexture in metallic projects.</summary>
+        public uint SpecularUav => Maps.HasSpecular ? Maps.Specular.Uav : NoTexture;
         public readonly GpuTexture[] Pool = e.Masks(maps.Size);
         public readonly GpuTexture NormalDetail = e.NormalScratch(maps.Size);
         public float InvExtent => Space.InvExtent;
@@ -540,19 +560,21 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         public required TextureSet Set;
     }
 
-    void Composite(TextureSet set, SetMaps maps)
+    void Composite(TextureSet set, SetMaps maps, List<Region>? regions = null)
     {
+        (_regions, _regionSize) = (regions, maps.Size);
         var sw = Stopwatch.StartNew();
         var (bmin, bmax) = _model!.Source.Bounds();
         Pass? pass = null;
         Upload.OneShot(_gpu, list =>
         {
             pass = new Pass(this, list, maps, bmin, bmax - bmin) { Set = set };
-            list.SetComputeRootSignature(_rs);
-            foreach (var t in new[] { maps.Color, maps.Material, maps.Height, maps.Emission, pass.NormalDetail }) t.ToUav(list);
+            Bind(list);
+            foreach (var t in new[] { maps.Color, maps.Material, maps.Height, maps.Emission, pass.NormalDetail, maps.Specular }) t.ToUav(list);
             list.SetPipelineState(_clear);
-            Dispatch(list, maps.Size, maps.Color.Uav, maps.Material.Uav, maps.Height.Uav, maps.Emission.Uav, (uint)maps.Size, pass.NormalDetail.Uav, 0, 0);
+            Dispatch(list, maps.Size, maps.Color.Uav, maps.Material.Uav, maps.Height.Uav, maps.Emission.Uav, (uint)maps.Size, pass.NormalDetail.Uav, pass.SpecularUav, 0);
             _fillSlot = 0;
+            _objectSlot = _pointSlot = 0;
             _sharedSlot = 0;
             list.ResourceBarrierUnorderedAccessView(null!);
             Stack(pass, set.Stack, null, 0);
@@ -565,9 +587,10 @@ public sealed unsafe partial class MaterialEngine : IDisposable
             fd[6] = maps.BakedNormal.Srv;
             Dispatch(list, maps.Size, fd);
             GenerateMips(list, maps);
-            foreach (var t in new[] { maps.Color, maps.Material, maps.Emission, maps.FinalNormal, maps.Bake }) t.ToSrv(list);
+            foreach (var t in new[] { maps.Color, maps.Material, maps.Emission, maps.FinalNormal, maps.Bake, maps.Specular }) t.ToSrv(list);
         });
-        _log.LogDebug("Composited {Set}: {Layers} layers, {Masks} mask ops in {Ms:0.0} ms", set.Name, pass!.Layers, pass.MaskOps, sw.Elapsed.TotalMilliseconds);
+        _regions = null;
+        _log.LogDebug("Composited {Set}: {Layers} layers, {Masks} mask ops in {Ms:0.0} ms ({Area})", set.Name, pass!.Layers, pass.MaskOps, sw.Elapsed.TotalMilliseconds, regions == null ? "whole map" : "painted area");
     }
 
     /// <summary>
@@ -576,7 +599,7 @@ public sealed unsafe partial class MaterialEngine : IDisposable
     /// </summary>
     void GenerateMips(ID3D12GraphicsCommandList4 list, SetMaps maps)
     {
-        var chain = new[] { maps.Coverage, maps.Color, maps.Material, maps.Emission, maps.FinalNormal, maps.Bake };
+        GpuTexture[] chain = [maps.Coverage, maps.Color, maps.Material, maps.Emission, maps.FinalNormal, maps.Bake, .. maps.HasSpecular ? new[] { maps.Specular } : []];
         foreach (var t in chain) t.ToUav(list);
         maps.Position.ToSrv(list);
         list.SetPipelineState(_coverage);
@@ -616,7 +639,7 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         p.List.SetPipelineState(_anchor);
         var k = stackalloc uint[] { p.Maps.Color.Uav, p.Maps.Height.Uav, tex.Uav, (uint)p.Maps.Size };
         p.List.SetComputeRoot32BitConstants(0, 4, k, 0);
-        p.List.Dispatch((uint)(p.Maps.Size + 7) / 8, (uint)(p.Maps.Size + 7) / 8, 1);
+        Groups(p.List, p.Maps.Size);
         tex.ToSrv(p.List);
         p.Anchors.Add(tex);
     }
@@ -624,6 +647,12 @@ public sealed unsafe partial class MaterialEngine : IDisposable
     readonly Dictionary<(int, int), GpuTexture> _anchors = [];
 
     /// <summary>A layer anywhere in the project (instance sources).</summary>
+    /// <summary>The node belongs to a project that follows the specular workflow.</summary>
+    static bool IsSpecular(SPainter.Core.Document.Node? node)
+    {
+        while (node != null && node is not Project) node = node.Parent;
+        return node is Project { Workflow: MaterialWorkflow.Specular };
+    }
     static Layer? FindLayer(TextureSet context, EntityId id) => context.Parent is Project project ? Instances.Find(project, id) : null;
 
     void StackLayer(Pass p, Layer layer, GpuTexture? parent, int depth)
@@ -648,7 +677,7 @@ public sealed unsafe partial class MaterialEngine : IDisposable
                 p.Expanding.Remove(g);
                 break;
             }
-            case FillLayer or PaintLayer:
+            case FillLayer or PaintLayer or ObjectLayer or AdjustLayer:
             {
                 var mask = parent;
                 if (layer.Masks.Any(m => m.Visible))
@@ -658,6 +687,8 @@ public sealed unsafe partial class MaterialEngine : IDisposable
                     mask.ToSrv(p.List);
                 }
                 if (content is FillLayer fill) FillOp(p, fill, mask, layer.Opacity, layer.Blend);
+                else if (content is AdjustLayer adjust) AdjustOp(p, adjust, mask, layer.Opacity);
+                else if (content is ObjectLayer objects) ObjectOp(p, objects, mask, layer.Opacity, layer.Blend);
                 else PaintOp(p, (PaintLayer)content, mask, layer.Opacity, layer.Blend);
                 break;
             }
@@ -672,6 +703,8 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         for (var i = 0; i < effects.Count; i++)
         {
             var m = effects[i];
+            var own = m;
+            m = MaskLinks.Source(own); // a link shows the settings and pixels of its original
             // A paint mask reads its own texture (none yet = black).
             var tex = m.Type.TypeId == "sp.mask.paint" && _paint.TryGetValue(m.Id, out var pt) && pt.Size == p.Maps.Size ? pt.Textures[0] : null;
             tex?.ToSrv(p.List);
@@ -684,7 +717,7 @@ public sealed unsafe partial class MaterialEngine : IDisposable
             // The first effect is the generator of the layer: it defines the mask, whatever its blend mode says.
             var breakup = m.Breakup;
             var breakupSrv = breakup?.Type.Category == MaskCategory.Images ? ImageSrv(breakup.Parameters.Get<string>("image")) : NoTexture;
-            EffectOp(p.List, p.Space, dst, p.Pool[^1], m.Type, m.Parameters, i == 0 ? MaskBlend.Replace : m.Blend, m.Opacity, srv, breakup, breakupSrv);
+            EffectOp(p.List, p.Space, dst, p.Pool[^1], m.Type, m.Parameters, i == 0 ? MaskBlend.Replace : own.Blend, own.Opacity, srv, breakup, breakupSrv);
             p.MaskOps++;
         }
         if (parent != null) { parent.ToSrv(p.List); MaskOp(p.List, p.Space, dst, 30, parent.Srv); }
@@ -698,7 +731,7 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         uint channels = 0;
         if (v.Get<bool>("useColor")) channels |= 1;
         if (v.Get<bool>("useRoughness")) channels |= 2;
-        if (v.Get<bool>("useMetallic")) channels |= 4;
+        if (!p.Maps.HasSpecular && v.Get<bool>("useMetallic")) channels |= 4;
         if (v.Get<bool>("useSpecular")) channels |= 8;
         if (v.Get<bool>("useAo")) channels |= 16;
         if (v.Get<bool>("useHeight")) channels |= 32;
@@ -715,11 +748,11 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         f[12] = v.GetFloat("roughness"); f[13] = v.GetFloat("metallic"); f[14] = v.GetFloat("specular"); f[15] = v.GetFloat("ao");
         f[16] = v.GetFloat("height"); f[17] = e.R; f[18] = e.G; f[19] = e.B;
         k[20] = _fillExtraSrv; k[21] = (uint)slot; k[22] = p.Maps.Position.Srv; k[23] = p.Maps.Normal.Srv;
-        k[24] = p.Maps.Tangent.Srv; k[25] = p.NormalDetail.Uav; f[26] = p.InvExtent;
+        k[24] = p.Maps.Tangent.Srv; k[25] = p.NormalDetail.Uav; f[26] = p.InvExtent; k[27] = p.SpecularUav;
         f[28] = p.BMin.X; f[29] = p.BMin.Y; f[30] = p.BMin.Z;
         p.List.SetPipelineState(_layer);
         p.List.SetComputeRoot32BitConstants(0, 32, k, 0);
-        p.List.Dispatch((uint)(p.Maps.Size + 7) / 8, (uint)(p.Maps.Size + 7) / 8, 1);
+        Groups(p.List, p.Maps.Size);
         p.List.ResourceBarrierUnorderedAccessView(null!);
         p.Layers++;
     }
@@ -738,18 +771,21 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         uint channels = 0;
         if (v.Get<bool>("useColor")) channels |= 1;
         if (v.Get<bool>("useRoughness")) channels |= 2;
-        if (v.Get<bool>("useMetallic")) channels |= 4;
+        if (v.Get<bool>(p.Maps.HasSpecular ? "useSpecular" : "useMetallic")) channels |= 4;
         if (v.Get<bool>("useHeight")) channels |= 8;
         if (v.Get<bool>("useEmission")) channels |= 16;
         if (v.Get<bool>("useOpacity")) channels |= 32;
-        var k = stackalloc uint[16];
+        var k = stackalloc uint[20];
         k[0] = p.Maps.Color.Uav; k[1] = p.Maps.Material.Uav; k[2] = p.Maps.Height.Uav; k[3] = p.Maps.Emission.Uav;
         k[4] = mask?.Srv ?? NoTexture; k[5] = (uint)p.Maps.Size; k[6] = (uint)blend; k[7] = channels;
         k[8] = paint.Textures[0].Srv; k[9] = paint.Textures[1].Srv; k[10] = paint.Textures[2].Srv; k[11] = paint.Textures[3].Srv;
         ((float*)k)[12] = opacity;
+        // Applied decals keep their normal map in a fifth texture.
+        k[13] = paint.Textures.Length > 4 ? paint.Textures[4].Srv : NoTexture; k[14] = p.NormalDetail.Uav; k[15] = paint.Textures.Length > 5 ? paint.Textures[5].Srv : NoTexture;
+        k[16] = p.SpecularUav;
         p.List.SetPipelineState(_paintLayer);
-        p.List.SetComputeRoot32BitConstants(0, 16, k, 0);
-        p.List.Dispatch((uint)(p.Maps.Size + 7) / 8, (uint)(p.Maps.Size + 7) / 8, 1);
+        p.List.SetComputeRoot32BitConstants(0, 20, k, 0);
+        Groups(p.List, p.Maps.Size);
         p.List.ResourceBarrierUnorderedAccessView(null!);
         p.Layers++;
     }
@@ -759,6 +795,8 @@ public sealed unsafe partial class MaterialEngine : IDisposable
         _gpu.Queue.Flush();
         DisposePaint();
         DisposeImages();
+        DisposeObjects();
+        TrimAdjust(null);
         DisposeHighPoly();
         foreach (var m in _sets.Values) m.Dispose();
         foreach (var pool in _maskPool.Values) foreach (var t in pool) t.Dispose();
@@ -777,7 +815,7 @@ public enum ExportSource : byte
 {
     Zero = 0, One = 1, BaseColorR = 2, BaseColorG = 3, BaseColorB = 4, Opacity = 5, Roughness = 6, Smoothness = 7, Metallic = 8,
     Specular = 9, AmbientOcclusion = 10, Height = 11, NormalX = 12, NormalY = 13, NormalZ = 14, EmissionR = 15, EmissionG = 16, EmissionB = 17,
-    Curvature = 18, BakedAo = 19, Thickness = 20, IdR = 21, IdG = 22, IdB = 23,
+    Curvature = 18, BakedAo = 19, Thickness = 20, IdR = 21, IdG = 22, IdB = 23, SpecularR = 24, SpecularG = 25, SpecularB = 26,
 }
 
 public readonly record struct ExportChannels(ExportSource R, ExportSource G, ExportSource B, ExportSource A)
